@@ -1,0 +1,13 @@
+{
+  "game": {
+    "root": "D:/MyUnityGame",
+    "folders": {
+      "Assets/Scripts": [
+        ".cs"
+      ]
+    },
+    "files": [
+      "ProjectSettings/ProjectVersion.txt"
+    ]
+  }
+}

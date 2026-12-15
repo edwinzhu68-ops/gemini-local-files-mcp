@@ -1,0 +1,91 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+from configure import Picker, draft, include
+from projects import Project, excerpt
+from service import build
+
+
+class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name).resolve()
+        self.src=self.root/"Assets"/"Scripts"
+        self.src.mkdir(parents=True)
+        (self.src/"Sample.cs").write_text("alpha\nbeta\ngamma",encoding="utf8")
+        (self.src/"private.txt").write_text("private")
+        (self.root/"hidden.cs").write_text("outside")
+        self.item=draft(self.root)
+        self.project=Project(**self.item)
+
+    def test_read(self):
+        name="Assets/Scripts/Sample.cs"
+        self.assertEqual(self.project.names(),[name])
+        self.assertEqual(self.project.search("ALPHA",True)["matches"][0]["line"],1)
+        self.assertEqual(excerpt(self.project.lines(name),2,1)["next_line"],3)
+
+    def test_boundaries(self):
+        for name in ("../hidden.cs","hidden.cs","Assets/Scripts/private.txt","C:/x.cs",
+                     "Assets/Scripts/Sample.cs:stream","Assets/Scripts/.git/config",
+                     "Assets/Scripts/../Scripts/Sample.cs",r"Assets\Scripts\Sample.cs"):
+            with self.subTest(name=name),self.assertRaises(ValueError):
+                self.project.lines(name)
+        os.link(self.root/"hidden.cs",self.src/"link.cs")
+        self.assertNotIn("Assets/Scripts/link.cs", self.project.names())
+        with self.assertRaises(ValueError):
+            include(self.item,self.root.parent,".cs")
+
+    def test_custom_folder(self):
+        item=draft(self.src)
+        include(item,self.src,".txt")
+        self.assertEqual(Project(**item).names(),["private.txt"])
+        with self.assertRaises(ValueError):
+            include(item,self.src,".exe")
+
+    def test_picker(self):
+        window=tk.Tk()
+        window.withdraw()
+        try:
+            chooser=Picker(window,{})
+            with patch("configure.filedialog.askdirectory",return_value=str(self.root)), \
+                 patch("configure.simpledialog.askstring",return_value="demo"):
+                chooser.add()
+            self.assertEqual(chooser.items["demo"]["folders"],{"Assets/Scripts":[".cs"]})
+            other=self.root/"Docs"
+            other.mkdir()
+            with patch("configure.filedialog.askdirectory",return_value=str(other)), \
+                 patch("configure.simpledialog.askstring",return_value=".md"):
+                chooser.folder()
+            self.assertIn("Docs",chooser.items["demo"]["folders"])
+            chooser.scope.selection_set(1)
+            chooser.drop()
+            self.assertNotIn("Docs",chooser.items["demo"]["folders"])
+            chooser.remove()
+            self.assertFalse(chooser.items)
+            self.assertTrue(self.src.exists())
+        finally:
+            window.destroy()
+
+    def test_tools(self):
+        cfg=self.root/"test.json"
+        cfg.write_text(json.dumps({"demo":self.item}))
+        service=build(3001,"test",cfg)
+        async def check():
+            tools=await service.list_tools()
+            self.assertEqual({t.name for t in tools},{"list_projects","read_file","find_files",
+                                                    "search_text","git_history","git_diff"})
+            self.assertTrue(all(t.annotations.readOnlyHint for t in tools))
+            result=await service.call_tool("read_file",{"project":"demo","path":"Assets/Scripts/Sample.cs"})
+            self.assertEqual(json.loads(result[0].text)["lines"][1],"beta")
+        asyncio.run(check())
+
+
+if __name__=="__main__":
+    unittest.main()

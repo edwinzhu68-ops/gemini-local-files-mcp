@@ -1,0 +1,6 @@
+.venv/
+.runtime/
+__pycache__/
+local.json
+*.zip
+*.log

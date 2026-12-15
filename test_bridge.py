@@ -32,6 +32,19 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["answer"] for r in batch["results"]], ["answer one", "answer two"])
         self.assertEqual([r["index"] for r in batch["results"]], [1, 2])
 
+    async def test_reader_scope(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)):
+            root = Path(tmp)
+            (root / "reader-path.txt").write_text(str(root), encoding="utf8")
+            jobs.save(root / "local.json", {"demo": {"root": "private", "folders": {".": [".txt"]}}})
+            status = self.bridge.gemini_status()
+            self.assertEqual(status["projects"], ["demo"])
+            self.assertNotIn("private", str(status))
+            self.assertIn("@ProjectReader", self.bridge.project_prompt("check", "demo"))
+            with self.assertRaises(ValueError):
+                self.bridge.project_prompt("check", "other")
+            self.assertEqual(self.bridge.project_prompt("hello", ""), "hello")
+
     async def test_same_chat_rejected_before_submit(self):
         q = self.bridge.Question(prompt="hello", chat_id="a" * 24)
         with patch.object(jobs, "start") as submit, self.assertRaises(ValueError):

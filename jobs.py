@@ -160,6 +160,10 @@ def work(job):
             update(state="opening", transport="chrome")
             if transport not in ("chrome", "auto"):
                 raise ValueError("请使用 Chrome 网页版")
+            if not connected() and (DIR / "connected.json").exists():
+                reconnect_deadline = time.monotonic() + 18
+                while not connected() and time.monotonic() < reconnect_deadline:
+                    time.sleep(.5)
             if not connected():
                 raise RuntimeError("请打开 Chrome，加载 Gemini Chat MCP 扩展并点击扩展图标连接。")
             url = HOME

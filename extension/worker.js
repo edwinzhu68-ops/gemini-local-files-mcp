@@ -29,7 +29,7 @@ async function rotate() {
 }
 setInterval(rotate, 7000);
 
-function connect() {
+function connect(attempt = 0) {
   if (port) return;
   const channel = chrome.runtime.connectNative("org.geminichat.bridge");
   port = channel;
@@ -38,12 +38,19 @@ function connect() {
     void chrome.runtime.lastError;
     port = undefined;
     chrome.action.setBadgeText({text: "OFF"});
+    const delays = [1000, 3500, 8000];
+    if (attempt < delays.length) {
+      setTimeout(() => connect(attempt + 1), delays[attempt]);
+    }
   });
-  channel.onMessage.addListener(job => run(channel, job));
+  channel.onMessage.addListener(job => {
+    attempt = 0;
+    run(channel, job);
+  });
 }
-chrome.runtime.onInstalled.addListener(connect);
-chrome.runtime.onStartup.addListener(connect);
-chrome.action.onClicked.addListener(connect);
+chrome.runtime.onInstalled.addListener(() => connect());
+chrome.runtime.onStartup.addListener(() => connect());
+chrome.action.onClicked.addListener(() => connect());
 connect();
 
 async function openTab(job) {
