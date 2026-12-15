@@ -41,16 +41,22 @@ def get(path):
     return json.loads(path.read_text(encoding="utf8"))
 
 
+def settled(info):
+    # A read-only recheck exits normally when a card needs a human decision.
+    return info["state"] in ("finished", "error", "uncertain") or (
+        info["state"] == "approval_required" and info.get("monitoring") is False)
+
+
 def result(job_id, wait_seconds=0):
     end = None if wait_seconds is None else time.monotonic() + max(wait_seconds, 0)
     path = file("job", job_id)
     while True:
         info = get(path)
-        if info["state"] in ("finished", "error", "uncertain"):
+        if settled(info):
             return classified(info)
         if info.get("pid") and not psutil.pid_exists(info["pid"]):
             final = get(path)
-            if final["state"] in ("finished", "error", "uncertain"):
+            if settled(final):
                 return classified(final)
             return dict(
                 final, state="uncertain", message="Worker closed. Check Gemini before resending."

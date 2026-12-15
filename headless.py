@@ -120,8 +120,7 @@ def submit(name, job, chat_id, payload):
     proc = None
     while True:
         state = jobs.get(path)
-        if state["state"] in ("error", "uncertain", "finished") or (
-                state["state"] == "approval_required" and state.get("monitoring") is False):
+        if jobs.settled(state):
             return
         if request.exists():
             with jobs.exclusive("start-" + name):
@@ -137,7 +136,7 @@ def submit(name, job, chat_id, payload):
                     jobs.save(owner, {"pid": proc.pid, "created": psutil.Process(proc.pid).create_time()})
         elif state.get("worker") and not psutil.pid_exists(state["worker"]):
             current = jobs.get(path)
-            if current["state"] not in ("error", "finished", "uncertain"):
+            if not jobs.settled(current):
                 jobs.save(path, dict(current, state="uncertain", message="后台 Chrome 已退出，请核对原对话。"))
             return
         time.sleep(.4)

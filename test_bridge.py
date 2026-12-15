@@ -13,6 +13,16 @@ import native
 
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    def test_stopped_permission_check_survives_process_exit(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)), \
+                patch.object(jobs.psutil, "pid_exists", return_value=False):
+            token = "a" * 24
+            row = dict(state="approval_required", monitoring=False, pid=123, message="permission")
+            jobs.save(jobs.file("job", token), row)
+            self.assertEqual(jobs.result(token), row)
+            jobs.save(jobs.file("job", token), dict(row, monitoring=True))
+            self.assertEqual(jobs.result(token)["state"], "uncertain")
+
     def setUp(self):
         with patch.object(sys, "argv", ["bridge.py"]):
             import bridge
