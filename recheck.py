@@ -44,7 +44,8 @@ def observe(token, approve_project=None):
     if (saved.get("account") != name or saved.get("transport") != "headless"
             or saved["url"] != state["url"]):
         raise ValueError("原账号或会话地址不符。")
-    payload = dict(url=state["url"], marker=f"[{state['client']}-{token[:10]}]",
+    turn = state.get("turn_id", token)
+    payload = dict(url=state["url"], marker=f"[{state['client']}-{turn[:10]}]",
                    observeOnly=True, prompt="", model=state["model"], effort=state["effort"])
     if approve_project:
         grant = jobs.reader_grant(name, approve_project)

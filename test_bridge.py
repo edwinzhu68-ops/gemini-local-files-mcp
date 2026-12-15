@@ -220,6 +220,53 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(jobs.result(token)["state"], "error")
             self.assertFalse(jobs.file("request", token).exists())
 
+    def test_reader_followup_once_in_original_chat(self):
+        from io import BytesIO
+        import headless
+        for second in ("已读取文件", "未挂载 ProjectReader"):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)):
+                token, url = "c"*24, jobs.HOME + "/abcdef012345"
+                path = jobs.file("job", token)
+                jobs.save(path, dict(state="queued", job_id=token, account="default",
+                                     client="Local", chat_id=""))
+                turns = []
+                def submit(account, key, chat, payload, progress=None):
+                    turns.append((chat, payload))
+                    self.assertEqual(account, "default")
+                    self.assertNotEqual(jobs.result(token)["state"], "finished")
+                    dest = jobs.file("job", key)
+                    row = dict(jobs.get(dest), state="waiting", reader_selected=True,
+                               chat_id=chat, url=url)
+                    if progress:
+                        progress(row)
+                        self.assertEqual(jobs.result(token)["chat_id"], chat)
+                        jobs.save(jobs.file("chat", chat), dict(account=account, url=url, transport="headless"))
+                    answer = "未挂载 ProjectReader" if len(turns)==1 else second
+                    jobs.save(dest, dict(row, state="finished", **jobs.answer_fields(answer)))
+                with patch.object(headless, "submit", submit), patch.object(sys, "stdin") as stream:
+                    stream.buffer = BytesIO(json.dumps(["@ProjectReader 请只查项目 demo，原题",
+                                                         "hydrogen","high","headless"]).encode())
+                    jobs.work(token)
+                self.assertEqual(len(turns), 2)
+                self.assertEqual(turns[0][0], turns[1][0])
+                follow = turns[1][1]
+                self.assertEqual((follow["url"],follow["model"],follow["effort"]), (url,"hydrogen","high"))
+                self.assertNotEqual(follow["marker"],turns[0][1]["marker"])
+                self.assertIn("每段第一行原文",follow["prompt"])
+                final = jobs.result(token)
+                self.assertEqual(final["answer"],second)
+                self.assertEqual(final["reader_followup_count"],1)
+                self.assertEqual(jobs.result(final["first_job_id"])["answer"],"未挂载 ProjectReader")
+                self.assertEqual(bool(final.get("review_blocked")),second.startswith("未挂载"))
+
+    def test_reader_followup_excludes_unrelated_failures(self):
+        row = dict(state="finished",reader_selected=True,**jobs.answer_fields("未挂载 ProjectReader"))
+        for change in [dict(reader_selected=False),dict(review_blocked=False),dict(state="uncertain"),
+                       dict(state="approval_required"),dict(state="error"),dict(state="stalled"),
+                       dict(answer="我只是一个语言模型"),dict(answer="未挂载 ProjectReader，HTTP 429"),
+                       dict(answer="远端服务 503")]:
+            self.assertFalse(jobs.needs_reader_followup(dict(row, **change)))
+
 
 if __name__ == "__main__":
     unittest.main()

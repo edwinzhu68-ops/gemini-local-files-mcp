@@ -108,7 +108,7 @@ def owner_alive(owner):
         return False
 
 
-def submit(name, job, chat_id, payload):
+def submit(name, job, chat_id, payload, progress=None):
     import subprocess
     import sys
     import psutil
@@ -122,6 +122,8 @@ def submit(name, job, chat_id, payload):
         state = jobs.get(path)
         if jobs.settled(state):
             return
+        if progress:
+            progress(state)
         if request.exists():
             with jobs.exclusive("start-" + name):
                 owner = jobs.DIR / ("owner-" + name + ".json")

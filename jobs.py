@@ -244,110 +244,163 @@ def declined(reply):
     )
 
 
+def needs_reader_followup(row):
+    if row["state"] != "finished" or not row.get("reader_selected") or not row.get("review_blocked"):
+        return False
+    answer = row.get("answer", "")
+    return (reader_warning(answer) == READER_MISSING
+            and not re.search(r"HTTP\s*429|请求过于频繁|人机验证|too many requests", answer, re.I))
+
+
 def work(job):
+    path = file("job", job)
+    args = json.loads(sys.stdin.buffer.read().decode())
+    initial = get(path)
+    chat_id = initial["chat_id"] or secrets.token_hex(12)
+    match = re.match(r"^@ProjectReader 请只查项目 ([\w-]{1,40})，", args[0])
+    with exclusive("web-" + chat_id):
+        if not match:
+            return run_turn(job, chat_id, args)
+
+        # Never expose a transient finished state to concurrent gemini_result readers.
+        # The same conversation lock covers both turns, including older MCP clients.
+        first = secrets.token_hex(12)
+        first_path = file("job", first)
+        save(first_path, dict(initial, job_id=first, parent_job_id=job))
+        last = None
+
+        def publish(row):
+            nonlocal last
+            snapshot = dict(row, job_id=job, turn_id=first, reader_followup_enabled=True)
+            snapshot.pop("parent_job_id", None)
+            if snapshot != last:
+                save(path, snapshot)
+                last = snapshot
+
+        publish(get(first_path))
+        run_turn(first, chat_id, args, publish)
+        row = get(first_path)
+        if not needs_reader_followup(row):
+            publish(row)
+            if settled(row):
+                first_path.unlink(missing_ok=True)
+            return
+
+        project = match[1]
+        _, model, effort, _ = args
+        followup = (f"@ProjectReader 请只查项目 {project}，上一轮你报告无法读取文件。"
+                    "请现在再调用一次 ProjectReader 读取上一题指定的文件，按上一题原有要求回答。"
+                    "开头列出实际读到的文件路径、行号范围和每段第一行原文。读不到的部分在结尾列出。")
+        save(path, dict(initial, state="waiting", phase="reader_followup", chat_id=chat_id,
+                        url=row["url"], transport=row["transport"], reader_followup_enabled=True,
+                        first_job_id=first, reader_followup_count=1))
+        run_turn(job, chat_id, [followup, model, effort, row["transport"]])
+
+
+def run_turn(job, chat_id, args, progress=None):
     path = file("job", job)
     request = file("request", job)
     response = file("response", job)
-    prompt, model, effort, transport = json.loads(sys.stdin.buffer.read().decode())
+    prompt, model, effort, transport = args
     state = get(path)
-    chat_id = state["chat_id"] or secrets.token_hex(12)
     chatpath = file("chat", chat_id)
     pending = False
 
     def update(**fields):
         state.update(fields)
         save(path, state)
+        if progress and not settled(state):
+            progress(state)
 
     try:
-        with exclusive("web-" + chat_id):
-            name = state.get("account")
-            if name is None:
-                name = account_for(state["chat_id"], transport)
-            match = re.match(r"^@ProjectReader 请只查项目 ([\w-]{1,40})，", prompt)
-            grant = reader_grant(name, match[1]) if match else None
-            if name:
-                import headless
-                url = get(chatpath)["url"] if state["chat_id"] else HOME
-                if state["chat_id"] and not valid_url(url):
-                    raise ValueError("会话地址无效")
-                update(state="opening", transport="headless", account=name)
-                headless.submit(name, job, chat_id, dict(
-                    marker=f"[{state['client']}-{job[:10]}]", prompt=prompt,
-                    url=url, model=model, effort=effort, readerGrant=grant))
-                return
-            update(state="opening", transport="chrome")
-            if transport not in ("chrome", "auto"):
-                raise ValueError("请使用 Chrome 网页版")
-            if not connected() and (DIR / "connected.json").exists():
-                reconnect_deadline = time.monotonic() + 18
-                while not connected() and time.monotonic() < reconnect_deadline:
-                    time.sleep(.5)
-            if not connected():
-                raise RuntimeError("请打开 Chrome，加载 Gemini Chat MCP 扩展并点击扩展图标连接。")
-            url = HOME
-            if state["chat_id"]:
-                url = get(chatpath)["url"]
-                if not valid_url(url):
-                    raise ValueError("会话地址无效")
-            marker = f"[{state['client']}-{job[:10]}]"
-            host_pid = get(DIR / "connected.json")["pid"]
-            expires = time.time() + 15
-            save(
-                request,
-                dict(
-                    job_id=job,
-                    marker=marker,
-                    prompt=prompt,
-                    url=url,
-                    model=model,
-                    effort=effort,
-                    expires=expires,
-                    readerGrant=grant,
-                ),
-            )
-            pending = True
-            while True:
-                if response.exists():
-                    info = get(response)
-                    stage = info["state"]
-                    if stage in ("error", "uncertain"):
-                        link = info.get("url")
-                        if link and valid_url(link) and url in (HOME, link):
-                            save(chatpath, dict(url=link, transport="chrome"))
-                            state.update(chat_id=chat_id, url=link,
-                                         window_id=info.get("windowId"), tab_id=info.get("tabId"))
-                        update(state=stage, message=info["message"])
+        name = state.get("account")
+        if name is None:
+            name = account_for(state["chat_id"], transport)
+        match = re.match(r"^@ProjectReader 请只查项目 ([\w-]{1,40})，", prompt)
+        grant = reader_grant(name, match[1]) if match else None
+        if name:
+            import headless
+            url = get(chatpath)["url"] if state["chat_id"] else HOME
+            if state["chat_id"] and not valid_url(url):
+                raise ValueError("会话地址无效")
+            update(state="opening", transport="headless", account=name)
+            headless.submit(name, job, chat_id, dict(
+                marker=f"[{state['client']}-{job[:10]}]", prompt=prompt,
+                url=url, model=model, effort=effort, readerGrant=grant), progress=progress)
+            return
+        update(state="opening", transport="chrome")
+        if transport not in ("chrome", "auto"):
+            raise ValueError("请使用 Chrome 网页版")
+        if not connected() and (DIR / "connected.json").exists():
+            reconnect_deadline = time.monotonic() + 18
+            while not connected() and time.monotonic() < reconnect_deadline:
+                time.sleep(.5)
+        if not connected():
+            raise RuntimeError("请打开 Chrome，加载 Gemini Chat MCP 扩展并点击扩展图标连接。")
+        url = HOME
+        if state["chat_id"]:
+            url = get(chatpath)["url"]
+            if not valid_url(url):
+                raise ValueError("会话地址无效")
+        marker = f"[{state['client']}-{job[:10]}]"
+        host_pid = get(DIR / "connected.json")["pid"]
+        expires = time.time() + 15
+        save(
+            request,
+            dict(
+                job_id=job,
+                marker=marker,
+                prompt=prompt,
+                url=url,
+                model=model,
+                effort=effort,
+                expires=expires,
+                readerGrant=grant,
+            ),
+        )
+        pending = True
+        while True:
+            if response.exists():
+                info = get(response)
+                stage = info["state"]
+                if stage in ("error", "uncertain"):
+                    link = info.get("url")
+                    if link and valid_url(link) and url in (HOME, link):
+                        save(chatpath, dict(url=link, transport="chrome"))
+                        state.update(chat_id=chat_id, url=link,
+                                     window_id=info.get("windowId"), tab_id=info.get("tabId"))
+                    update(state=stage, message=info["message"])
+                    return
+                if stage != state["state"] or (stage == "approval_required" and info.get("url") and not state.get("url")):
+                    fields = {k: info[k] for k in ("model", "effort", "levels")}
+                    fields.update({k: info[k] for k in ("reader_selected", "reader_decisions") if k in info})
+                    fields.update(window_id=info.get("windowId"), tab_id=info.get("tabId"))
+                    if stage == "approval_required":
+                        fields.update(message=info["message"], monitoring=True)
+                    else:
+                        state.pop("message", None)
+                        state.pop("monitoring", None)
+                    if stage in ("waiting", "finished") or (stage == "approval_required" and info.get("url")):
+                        link = info["url"]
+                        if not valid_url(link) or (url != HOME and url != link):
+                            raise ValueError("返回会话地址不符")
+                        url = link
+                        save(chatpath, dict(url=link, transport="chrome"))
+                        fields.update(chat_id=chat_id, url=link)
+                    if stage == "finished":
+                        fields.update(answer_fields(info["answer"]))
+                    update(state=stage, **fields)
+                    if stage == "finished":
                         return
-                    if stage != state["state"] or (stage == "approval_required" and info.get("url") and not state.get("url")):
-                        fields = {k: info[k] for k in ("model", "effort", "levels")}
-                        fields.update({k: info[k] for k in ("reader_selected", "reader_decisions") if k in info})
-                        fields.update(window_id=info.get("windowId"), tab_id=info.get("tabId"))
-                        if stage == "approval_required":
-                            fields.update(message=info["message"], monitoring=True)
-                        else:
-                            state.pop("message", None)
-                            state.pop("monitoring", None)
-                        if stage in ("waiting", "finished") or (stage == "approval_required" and info.get("url")):
-                            link = info["url"]
-                            if not valid_url(link) or (url != HOME and url != link):
-                                raise ValueError("返回会话地址不符")
-                            url = link
-                            save(chatpath, dict(url=link, transport="chrome"))
-                            fields.update(chat_id=chat_id, url=link)
-                        if stage == "finished":
-                            fields.update(answer_fields(info["answer"]))
-                        update(state=stage, **fields)
-                        if stage == "finished":
-                            return
-                if request.exists():
-                    # An idle reload may have started just before this request arrived.
-                    if time.time() > expires:
-                        raise RuntimeError("扩展未接收请求。")
-                    if connected():
-                        host_pid = get(DIR / "connected.json")["pid"]
-                elif not connected() or get(DIR / "connected.json")["pid"] != host_pid:
-                    raise RuntimeError("Chrome 扩展连接已断开，请核对原标签页。")
-                time.sleep(0.5)
+            if request.exists():
+                # An idle reload may have started just before this request arrived.
+                if time.time() > expires:
+                    raise RuntimeError("扩展未接收请求。")
+                if connected():
+                    host_pid = get(DIR / "connected.json")["pid"]
+            elif not connected() or get(DIR / "connected.json")["pid"] != host_pid:
+                raise RuntimeError("Chrome 扩展连接已断开，请核对原标签页。")
+            time.sleep(0.5)
     except Exception as exc:
         if pending:
             try:

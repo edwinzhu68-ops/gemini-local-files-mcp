@@ -25,6 +25,8 @@ Claude Desktop 普通聊天使用 [README 中的 JSON 配置](README.md#自己�
 
 ## 选择工具
 
+看到 `reader_followup_enabled: true` 时，只轮询原 `job_id`。若本轮选中了 ProjectReader 但答复明确报告工具不可用，桥会在同一 `chat_id` 里自动追问一次，沿用模型和推理设置。不要另发同样的追问。若发生追问，用 `first_job_id` 查第一次答复，原编号返回追问结果。授权等待、发送状态不明和普通拒答不会自动追问。
+
 带 `project` 的任务会从网页的 @ 菜单点选 ProjectReader。找不到唯一匹配项或发送前标签消失时，桥会停止发送。回执中的 `reader_selected: true` 只说明网页选中了工具。检查实际回答中的文件、行号和原文才能判断是否读到源码。同一项目并发时，不能把共享日志里的成功记录归给某一道题。
 
 `gemini_status.auto_approve_reader` 列出本机当前通道已授权的只读项目。用明确的 `project` 发题，桥仅对该项目和已识别的 ProjectReader 工具卡应用用户的选择。助手不要自行扩大项目范围或代点其余授权。
