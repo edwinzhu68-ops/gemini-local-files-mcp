@@ -120,7 +120,8 @@ def submit(name, job, chat_id, payload):
     proc = None
     while True:
         state = jobs.get(path)
-        if state["state"] in ("error", "uncertain", "finished"):
+        if state["state"] in ("error", "uncertain", "finished") or (
+                state["state"] == "approval_required" and state.get("monitoring") is False):
             return
         if request.exists():
             with jobs.exclusive("start-" + name):
@@ -254,6 +255,9 @@ async def ask(context, lock, state, chat, payload):
                     jobs.save(jobs.file("chat", chat), dict(url=link, transport="headless", account=state["account"]))
                 update(state="approval_required" if phase == "approval_required" else "waiting",
                        chat_id=chat, url=link)
+            if payload.get("observeOnly") and phase == "approval_required":
+                update(state=phase, monitoring=False, message=result["message"])
+                return
             if result.get("failure"):
                 update(state="error", message=result["failure"])
                 return

@@ -8,9 +8,40 @@ from unittest.mock import AsyncMock, patch
 import accounts
 import headless
 import jobs
+import recheck
 
 
 class AccountTests(unittest.IsolatedAsyncioTestCase):
+    def test_recover_only_verified_stopped_turn(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)):
+            token, probe, chat = "a"*24, "b"*24, "c"*24
+            path = jobs.file("job", token)
+            original = dict(job_id=token, chat_id=chat, state="uncertain", client="Claude",
+                            transport="headless", account="default", url=jobs.HOME + "/abcdef12")
+            jobs.save(path, original)
+            jobs.save(jobs.file("chat", chat), original)
+            def submit(name, job, chat_id, payload):
+                self.assertTrue(payload["observeOnly"])
+                self.assertEqual(payload["prompt"], "")
+                self.assertEqual(payload["marker"], "[Claude-aaaaaaaaaa]")
+                jobs.save(jobs.file("job", job), dict(original, state="finished", job_id=job,
+                          observes=token, answer="未挂载 ProjectReader", checked_at=123))
+            for change in [dict(state="waiting"), dict(monitoring=True), dict(account="other")]:
+                jobs.save(path, dict(original, **change))
+                jobs.save(jobs.file("job", probe), dict(original, state="finished", job_id=probe,
+                          observes=token, answer="ok", checked_at=123))
+                with self.assertRaises(ValueError):
+                    recheck.restore(token, probe)
+                self.assertEqual(jobs.get(path), dict(original, **change))
+            jobs.save(path, dict(original, model="carbon", effort="high"))
+            before = path.read_bytes()
+            with patch.object(headless, "submit", submit):
+                result = recheck.observe(token)
+            self.assertEqual(path.with_suffix(".before-recovery").read_bytes(), before)
+            self.assertEqual(result["job_id"], token)
+            self.assertTrue(result["review_blocked"])
+            self.assertEqual(result["state"], "finished")
+
     def test_only_close_single_logged_in_gemini(self):
         from types import SimpleNamespace as Node
         address = Node(Value="https://accounts.google.com/")

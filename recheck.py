@@ -8,6 +8,29 @@ import headless
 import jobs
 
 
+def restore(token, probe):
+    """Repair only a stopped, unanswered job after the page verified its marker."""
+    path = jobs.file("job", token)
+    row = jobs.result(probe)
+    if row["state"] != "finished" or not row.get("answer") or row.get("observes") != token:
+        raise ValueError("未取得原任务的完整回答。")
+    with jobs.exclusive("recover-" + token):
+        original = jobs.get(path)
+        if (original["state"] != "uncertain" or original.get("monitoring") or original.get("answer")
+                or original.get("observes") or original.get("transport") != "headless"
+                or not jobs.valid_url(original.get("url", ""))
+                or any(original[k] != row[k] for k in ("chat_id", "url", "account", "transport"))):
+            raise ValueError("原任务状态或会话不符，未覆盖。")
+        with path.with_suffix(".before-recovery").open("xb") as backup:
+            backup.write(path.read_bytes())
+        original.pop("message", None)
+        original.update(state="finished", phase="complete", monitoring=False, recovered_by=probe,
+                        checked_at=row["checked_at"], answer_chars=len(row["answer"]),
+                        **jobs.answer_fields(row["answer"]))
+        jobs.save(path, original)
+    return jobs.result(token)
+
+
 def observe(token, approve_project=None):
     state = jobs.classified(jobs.get(jobs.file("job", token)))
     if (state.get("transport") != "headless" or not jobs.valid_url(state.get("url", ""))
@@ -20,9 +43,6 @@ def observe(token, approve_project=None):
     if (saved.get("account") != name or saved.get("transport") != "headless"
             or saved["url"] != state["url"]):
         raise ValueError("原账号或会话地址不符。")
-    owner = jobs.DIR / ("owner-" + name + ".json")
-    if not headless.owner_alive(owner):
-        raise ValueError("原账号当前没有运行中的无头浏览器。")
     payload = dict(url=state["url"], marker=f"[{state['client']}-{token[:10]}]",
                    observeOnly=True, prompt="", model=state["model"], effort=state["effort"])
     if approve_project:
@@ -33,16 +53,11 @@ def observe(token, approve_project=None):
     probe = secrets.token_hex(12)
     jobs.save(jobs.file("job", probe), dict(job_id=probe, state="opening", client="Local",
               account=name, transport="headless", pid=os.getpid(), observes=token))
-    request = jobs.file("bg-" + name, probe)
-    jobs.save(request, dict(chat=chat, payload=payload))
-    try:
-        while headless.owner_alive(owner):
-            row = jobs.result(probe, 1)
-            if row["state"] in ("finished", "error", "uncertain", "approval_required", "stalled"):
-                return row
-        raise RuntimeError("原进程已结束，请检查原任务。")
-    finally:
-        request.unlink(missing_ok=True)
+    headless.submit(name, probe, chat, payload)
+    row = jobs.result(probe)
+    if state["state"] == "uncertain" and row["state"] == "finished":
+        return restore(token, probe)
+    return row
 
 
 if __name__ == "__main__":

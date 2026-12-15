@@ -73,4 +73,6 @@ Claude Desktop 普通聊天使用 [README 中的 JSON 配置](README.md#自己�
 3. 保存这段对话的 `chat_id`。追问调用 `gemini_reply({"chat_id":"<原会话编号>","prompt":"上次的代号是什么？把上次的结果加一。","model":"carbon","effort":"medium"})`。若调用提前返回，用新返回的 `job_id` 等待本轮结果。本例应答海星 26。
 4. `error` 时查看 `message` 和窗口中的草稿。`uncertain` 时消息可能已发送，先核对原对话。不要盲目重发、改模型或切换客户端。
 
+无头任务显示 `uncertain` 且已有会话地址时，可在安装目录运行 `.\.venv\Scripts\python.exe -X utf8 recheck.py 任务编号`。它会重新打开原对话，不会重发问题。只有确认题目标记、账号和地址都匹配，并且取得完整回答，才会备份旧记录并写回原编号。之后用 `gemini_result` 查原编号。核对会访问 Google，遇到限流时先等恢复。单纯查询已保存的结果不会访问 Google。
+
 不同主题分别新建网页对话，分别保存编号。同一对话按顺序追问，不同对话共用专用窗口的不同标签页。跨 Claude 和 Codex 交接时，双方须共用同一安装目录和 Gemini 账号。交接未完成任务给 `job_id`，继续已有话题给 `chat_id`。不要把对话网址当作编号，不要公开分享本机的 `.runtime`。
