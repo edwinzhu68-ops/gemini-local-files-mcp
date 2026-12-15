@@ -13,13 +13,13 @@ ProjectReader provides six read-only MCP tools. It can list configured projects,
 
 ## First run
 
-1. Extract the [download](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/releases/download/v0.1.0/gemini-local-files-mcp-v0.1.0.zip). Install [Python 3.11 for Windows](https://www.python.org/downloads/windows/) with Tcl/Tk and **Add Python to PATH**, [Git for Windows](https://git-scm.com/download/win) and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). You can install cloudflared with `winget install --id Cloudflare.cloudflared -e`.
+1. Extract the [download](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/archive/refs/heads/main.zip). Install [Python 3.11 for Windows](https://www.python.org/downloads/windows/) with Tcl/Tk and **Add Python to PATH**, [Git for Windows](https://git-scm.com/download/win) and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). You can install cloudflared with `winget install --id Cloudflare.cloudflared -e`.
 2. Open the extracted **reader** folder. Type `cmd` in the Explorer address bar and press Enter. Run `bridge.cmd setup`.
 3. Double-click `configure.cmd`. The picker is in Chinese. Click **添加项目** (Add project), select the included **demo** folder, name it `demo`, and replace `.cs` with `.json`. Click **预览文件清单** (Preview files). Only `settings.json` should appear. Click **保存并关闭** (Save and close).
 4. Double-click `share.cmd`. Wait for **shared** and confirmation that the URL was copied. Keep this URL private. Do not paste it into a chat or issue.
 5. Open [Gemini developer mode](https://gemini.google.com/devmode?hl=en). Click **Create new**, paste the link in **MCP Server URL**, review the access warnings and name the connection **ProjectReader**. Clear sensitive clipboard history afterwards.
 6. Open a [fresh Gemini chat](https://gemini.google.com/app). Ask “@ProjectReader Read settings.json in demo. How many backups are kept? Cite the line.” Check the reply against [the sample](../demo/settings.json) and run `bridge.cmd status` to verify a successful `read_file` call.
-7. Double-click `stop.cmd` when you finish. To change shared folders, stop first, reconfigure, start sharing again and replace the old link in Gemini. The temporary URL changes on restart.
+7. To change folders, run `configure.cmd`, review the preview and save. The next tool call uses the updated permissions without a restart or a new link. Reads already in progress can finish under the previous scope. Saving an empty list blocks new reads. Double-click `stop.cmd` to shut down sharing. Restarting the tunnel changes the URL. Users upgrading from v0.1.0 must restart the old service once and update the link in Gemini.
 
 ## Working with your own files
 

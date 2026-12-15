@@ -7,7 +7,7 @@ import subprocess
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 from projects import Project, SUFFIXES
-from launch import BASE, RUN, alive
+from launch import BASE, RUN
 
 CONFIG=BASE/"local.json"
 
@@ -45,8 +45,6 @@ def include(item, folder, extensions):
 
 
 def commit(items, dest=CONFIG):
-    if alive():
-        raise ValueError("服务正在运行。请先执行 bridge.cmd stop，再保存。")
     for key,item in items.items():
         if not re.fullmatch(r"[\w-]{1,40}",key):
             raise ValueError("项目名应为 1 至 40 个汉字、字母、数字、下划线或短横线。")
@@ -88,7 +86,7 @@ class Picker:
             bar.pack(fill="x",pady=8)
             for label,func in buttons:
                 ttk.Button(bar,text=label,command=lambda f=func:self.invoke(f)).pack(side="left",padx=(0,5))
-        ttk.Label(pane,text="允许访问所列目录的子目录和相应 Git 历史。开启 HTTPS 后，持完整链接者也可读。请排除隐私和密钥。",wraplength=730).pack(anchor="w",pady=6)
+        ttk.Label(pane,text="保存后从下一次读取起生效，无需重启。共享期间，持完整链接者也能读取选中目录、子目录和相关 Git 历史。请排除隐私和密钥。",wraplength=730).pack(anchor="w",pady=6)
         ttk.Button(pane,text="保存并关闭",command=lambda:self.invoke(self.save)).pack(side="right")
         ttk.Button(pane,text="取消",command=window.destroy).pack(side="right",padx=8)
         self.populate()

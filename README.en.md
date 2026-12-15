@@ -1,6 +1,6 @@
 # Gemini Local Files MCP
 
-[简体中文](README.md) · English · [Windows preview ZIP](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/releases/download/v0.1.0/gemini-local-files-mcp-v0.1.0.zip) · [MIT license](LICENSE)
+[简体中文](README.md) · English · [Windows preview ZIP](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/archive/refs/heads/main.zip) · [MIT license](LICENSE)
 
 **Ask Gemini Web to read files on your Windows PC.** Choose the folders and file types it can read. Gemini can search code, open specific lines and inspect Git history and diffs. Claude Code and Codex can also send questions to Gemini and get the answers back in the same conversation.
 
@@ -12,13 +12,13 @@ You need Windows 11 and a Gemini account that can add a server in [Gemini develo
 
 **Sharing is read-only, but it uses a public HTTPS tunnel.** Anyone with the full URL can read the selected files and their accessible Git history across all configured projects. Google receives the text Gemini reads. Start with the included demo and keep the link private.
 
-1. [Download and extract the ZIP](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/releases/download/v0.1.0/gemini-local-files-mcp-v0.1.0.zip). Follow the [ProjectReader setup instructions](reader/README.en.md).
+1. [Download and extract the ZIP](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/archive/refs/heads/main.zip). Follow the [ProjectReader setup instructions](reader/README.en.md).
 2. Choose only the [demo](demo) folder, call it `demo`, and replace the default file type with `.json`. Check that the preview lists only `settings.json`.
 3. In [Gemini Web](https://gemini.google.com/app), ask this question.
 
 > @ProjectReader Read settings.json in the demo project. How often does the game save, and how many backups does it keep? Cite the line numbers.
 
-Check the [file](demo/settings.json). Line 2 says **45 seconds** and line 3 says **3 backups**. For a stronger test, change 45 to 60 on your PC, save the file and ask Gemini to read it again. Run `reader\stop.cmd` when you finish sharing.
+Check the [file](demo/settings.json). Line 2 says **45 seconds** and line 3 says **3 backups**. For a stronger test, change 45 to 60 on your PC, save the file and ask Gemini to read it again. Use `reader\configure.cmd` to change the shared folders. Saved changes apply on the next tool call without restarting the tunnel or replacing its URL. Run `reader\stop.cmd` when you finish sharing.
 
 ## Ask Claude Code or Codex to review a project
 

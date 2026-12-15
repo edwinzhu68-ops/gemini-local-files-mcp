@@ -217,6 +217,6 @@ def decode(data):
 
 def load(path):
     raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    if not raw or not all(re.fullmatch(r"[\w-]{1,40}",key) for key in raw):
+    if not isinstance(raw, dict) or not all(re.fullmatch(r"[\w-]{1,40}",key) for key in raw):
         raise ValueError("Invalid project names")
     return {name: Project(**cfg) for name,cfg in raw.items()}

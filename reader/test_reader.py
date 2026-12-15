@@ -7,7 +7,8 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from configure import Picker, draft, include
+from configure import Picker, commit, draft, include
+from mcp.server.fastmcp.exceptions import ToolError
 from projects import Project, excerpt
 from service import build
 
@@ -72,6 +73,33 @@ class ReaderTests(unittest.TestCase):
             self.assertTrue(self.src.exists())
         finally:
             window.destroy()
+
+    def test_live_scope(self):
+        cfg = self.root / "scope.json"
+        cfg.write_text(json.dumps({"demo":self.item}))
+        service = build(3001, "test", cfg)
+        async def check():
+            args = {"project":"demo", "path":"Assets/Scripts/private.txt"}
+            async def denied():
+                with self.assertRaises(ToolError):
+                    await service.call_tool("read_file", args)
+            await denied()
+            include(self.item, self.src, ".txt")
+            commit({"demo": self.item}, cfg)
+            answer = await service.call_tool("read_file", args)
+            self.assertEqual(json.loads(answer[0].text)["lines"], ["private"])
+            cfg.write_text("{")
+            await denied()
+            commit({}, cfg)
+            await denied()
+            result = await service.call_tool("list_projects", {})
+            self.assertEqual(json.loads(result[0].text), {})
+            commit({"demo": self.item}, cfg)
+            await service.call_tool("read_file", args)
+            cfg.unlink()
+            await denied()
+        with patch("configure.RUN", self.root):
+            asyncio.run(check())
 
     def test_tools(self):
         cfg=self.root/"test.json"

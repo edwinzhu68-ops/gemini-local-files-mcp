@@ -1,6 +1,6 @@
 # Gemini Local Files MCP
 
-简体中文 · [English](README.en.md) · [下载 Windows 预览版](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/releases/download/v0.1.0/gemini-local-files-mcp-v0.1.0.zip) · [MIT 许可](LICENSE)
+简体中文 · [English](README.en.md) · [下载 Windows 预览版](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/archive/refs/heads/main.zip) · [MIT 许可](LICENSE)
 
 **让 Gemini 网页版直接读你电脑里的项目文件。Claude 和 Codex 也能调用它查代码，结果回到原来的对话。**
 
@@ -16,7 +16,7 @@
 
 > @ProjectReader 请读 demo 里的 settings.json。游戏多久自动保存一次？最多留几个备份？请标出行号。
 
-对照 [原文件](demo/settings.json)，第 2 行是 **45 秒**，第 3 行是 **3 个备份**。想确认它读到了你电脑上的版本，可以把本地的 45 改成 60，保存后让它重新读取。文件内容改了不用重启。改了共享范围则需要重启并更新临时链接。
+对照 [原文件](demo/settings.json)，第 2 行是 **45 秒**，第 3 行是 **3 个备份**。想确认它读到了你电脑上的版本，可以把本地的 45 改成 60，保存后让它重新读取。修改文件、添加或移除授权目录后都不用重启。打开 `reader/configure.cmd`，检查预览并保存，下一次读取就会使用新范围，链接保持不变。已开始的读取可能按保存前的范围完成。
 
 ## 怎么用
 
@@ -105,7 +105,7 @@ startup_timeout_sec = 30
 
 **为什么有的任务能读，另一个却说没有工具？**
 
-先核对项目名和目录。在 Gemini 新对话里用 `@ProjectReader` 要求读取一个明确的文件，在 reader 目录运行 `bridge.cmd status` 看最近的读文件记录。`gemini_status` 显示的是本地保存的配置，正在运行的服务可能还在用旧范围。可让 Gemini 调用 `list_projects` 查看实际范围。模型报告没工具或配额不足时，那次审查没有完成。
+先核对项目名和目录。在 Gemini 新对话里用 `@ProjectReader` 要求读取一个明确的文件，在 reader 目录运行 `bridge.cmd status` 看最近的读文件记录。`gemini_status` 显示的是本地保存的配置。让 Gemini 调用 `list_projects` 核对实际范围。从 v0.1.0 升级时需要重启一次旧服务并在 Gemini 里换链接。模型报告没工具或配额不足时，那次审查没有完成。
 
 **助手说找不到工具，怎么办？**
 

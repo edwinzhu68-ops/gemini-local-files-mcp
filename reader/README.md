@@ -26,7 +26,7 @@
 
 | CMD 命令 | 用途 |
 | --- | --- |
-| `bridge.cmd configure` | 打开一次性目录选择器。更改前停止服务 |
+| `bridge.cmd configure` | 修改共享目录，保存后从下一次工具调用起生效 |
 | `bridge.cmd local` | 只监听本机回环地址，供本地 MCP 客户端测试 |
 | `bridge.cmd share` | 开启回环服务与临时 HTTPS 隧道 |
 | `bridge.cmd copy` | 再次复制当前公网链接，不重启 |
@@ -34,7 +34,9 @@
 | `bridge.cmd stop` | 关闭本工具启动的服务及隧道 |
 | `.venv\Scripts\python.exe -m unittest -v` | 用临时工程验证目录选择、工具和边界 |
 
-状态 starting 或 requesting HTTPS 时稍后查询状态。Cloudflare 返回 429 时等一会再启动。local 和 share 不能同时运行，切换前先 stop。修改 Git 分支后如果读取失败，请检查配置中记录的分支，必要时停止服务并重新添加项目。启动时读取配置。保存空清单会禁止启动。不要在同一工具目录运行多个副本。
+**改目录不用换链接。** 打开 `configure.cmd`，调整目录和文件类型，检查预览后保存。新增和移除的权限从下一次工具调用起生效。已经开始的读取可能按原范围完成。清空项目并保存会禁止后续读取，隧道仍在。要彻底断开请运行 `stop.cmd`。从 v0.1.0 升级需要先重启一次旧服务并更新链接。
+
+状态 starting 或 requesting HTTPS 时稍后查询状态。Cloudflare 返回 429 时等一会再启动。local 和 share 不能同时运行，切换前先 stop。切换 Git 分支后如读取失败，检查配置中记录的分支。不要在同一工具目录运行多个副本。
 
 ## 工具与限制
 
