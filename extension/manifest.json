@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini Chat MCP",
+  "version": "0.1.0",
+  "description": "Connect local Claude and Codex to dedicated Gemini web tabs.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuEiDB+f9ZG+kcwCwGX1GzHJXVy/oXaK8s+U363pKmEvpfh1AN70zN2CYu53fF/kyg5B/dYUV9YO5IeQwy4Y9ML4faPKBadHMfKtG94DQSHwqA71YBoAEOwhBoHVvM5yGwEehDhuQWRwTwx19+4hZVGCJkgGROGURpZ8FyWDCrBWuADXGOFXeKj1JUx44K9Ne5EDCZLwf4Gtzz5d5yIeXUyWehtgDpK4MjkPnWd/kYcdRjRxgJTGOClXIaqAR2z7ti+aOnnIgkGXNCus8TaFgmtVREflUviz3lK0y0O2Xi+vnhttqOkcpY8pnXF65TrzOjCKb0AZr2OZmyGnOTXTeXwIDAQAB",
+  "permissions": ["nativeMessaging", "scripting", "storage"],
+  "host_permissions": ["https://gemini.google.com/*"],
+  "background": {"service_worker": "worker.js"},
+  "action": {"default_title": "Gemini Chat MCP · 点击重新连接"}
+}
