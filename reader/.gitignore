@@ -2,5 +2,6 @@
 .runtime/
 __pycache__/
 local.json
+local.json.*
 *.zip
 *.log

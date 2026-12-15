@@ -3,6 +3,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let port;
 let opening = Promise.resolve();
 const waiting = new Map();
+const receipts = new Map();
 let preparing = false;
 let rotating = false;
 
@@ -35,6 +36,7 @@ function connect(attempt = 0) {
   port = channel;
   chrome.action.setBadgeText({text: "ON"});
   channel.onDisconnect.addListener(() => {
+    receipts.clear();
     void chrome.runtime.lastError;
     port = undefined;
     chrome.action.setBadgeText({text: "OFF"});
@@ -44,8 +46,18 @@ function connect(attempt = 0) {
     }
   });
   channel.onMessage.addListener(job => {
+    if (job.action === "stored") {
+      const retire = receipts.get(job.job_id);
+      receipts.delete(job.job_id);
+      if (job.close && retire) return retire().catch(() => {});
+      return;
+    }
+    if (job.action === "reload" && !job.job_id) {
+      chrome.runtime.reload();
+      return;
+    }
     attempt = 0;
-    run(channel, job);
+    return run(channel, job);
   });
 }
 chrome.runtime.onInstalled.addListener(() => connect());
@@ -76,7 +88,6 @@ async function run(channel, job) {
     channel.postMessage({...fields, state, job_id: job.job_id});
   };
   const previous = opening;
-  const queuedAt = Date.now();
   let unlock;
   let taskTab;
   opening = new Promise(resolve => { unlock = resolve; });
@@ -89,8 +100,7 @@ async function run(channel, job) {
     unlock = null;
   };
   try {
-    if (port !== channel || Date.now() - queuedAt > 300000)
-      throw Error("任务排队超时，未发送");
+    if (port !== channel) throw Error("连接已关闭，未发送");
     const tab = await openTab(job);
     const target = {tabId: tab.id};
     const call = async (op, args) => {
@@ -110,8 +120,6 @@ async function run(channel, job) {
     }
     await chrome.scripting.executeScript({target, files: ["page.js"]});
     const selection = await call("prepare", job);
-    if (Date.now() - queuedAt > 420000)
-      throw Error("页面准备超时，未发送，请检查草稿");
     post("sending", {...selection, windowId: tab.windowId, tabId: tab.id});
     attempted = true;
     await call("send", job);
@@ -121,31 +129,36 @@ async function run(channel, job) {
     // Keep this tab selected until Gemini acknowledges the message. A slow
     // first response must not keep unrelated chats queued indefinitely.
     setTimeout(release, 15000);
-    const deadline = Date.now() + 480000;
-    while (Date.now() < deadline) {
+    while (port === channel) {
       await sleep(1200);
-      const result = await call("read", {marker: job.marker, url: url || job.url});
+      const result = await call("read", {marker: job.marker, url: url || job.url, bound: !!url});
       if (!result.url) continue;
       if (!url) {
         url = result.url;
         post("waiting", {...selection, url, windowId: tab.windowId, tabId: tab.id});
         release();
       }
+      if (result.failure) {
+        post("error", {...selection, url, message: result.failure,
+                       windowId: tab.windowId, tabId: tab.id});
+        return;
+      }
       if (result.answer) {
+        receipts.set(job.job_id, async () => {
+          const current = await chrome.tabs.get(tab.id);
+          if (current.windowId === tab.windowId && !current.pinned &&
+              current.url === url && (await call("clean", {url, marker: job.marker})).ok) {
+            await chrome.tabs.remove(tab.id);
+          }
+        });
         post("finished", {...selection, url, answer: result.answer, windowId: tab.windowId, tabId: tab.id});
         finished = true;
         waiting.delete(tab.id);
-        // Only retire an untouched background tab opened for this job.
-        const current = await chrome.tabs.get(tab.id);
-        if (!current.active && current.windowId === tab.windowId &&
-            current.url === url && (await call("clean", {url})).ok) {
-          await chrome.tabs.remove(tab.id);
-        }
         return;
       }
     }
-    throw Error("等待超时，请检查原对话，勿重发");
   } catch (e) {
+    receipts.delete(job.job_id);
     if (!finished && port === channel) post(attempted ? "uncertain" : "error", {message: String(e.message).slice(0, 250)});
   } finally {
     waiting.delete(taskTab);

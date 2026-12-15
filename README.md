@@ -1,10 +1,22 @@
 # Gemini Local Files MCP
 
+简体中文 · [English](README.en.md) · [下载 Windows 预览版](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/releases/download/v0.1.0/gemini-local-files-mcp-v0.1.0.zip) · [MIT 许可](LICENSE)
+
 **让 Gemini 网页版直接读你电脑里的项目文件。Claude 和 Codex 也能调用它查代码，结果回到原来的对话。**
 
 你选好允许读取的文件夹和文件类型，Gemini 就能自己找文件、搜代码、分段阅读，还能查看 Git 提交和改动。你不用把几百行代码复制到聊天框里。ProjectReader 只读，不能改文件或执行命令。
 
-[下载完整工具包](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/archive/refs/heads/main.zip) · [安装读文件工具](reader/README.md) · [给 AI 的操作指南](AGENTS.md)
+![示例图：从选中的 settings.json 读取自动保存间隔，Gemini 回答 45 秒](docs/example.svg)
+
+## 第一次试用
+
+1. 先看 [Gemini 开发者模式](https://gemini.google.com/devmode?hl=en) 里有没有 **Create new**。没有这个入口的账号可能无法添加 ProjectReader。
+2. 按 [读文件安装说明](reader/README.md) 操作。第一次只选下载包里的 [demo](demo) 文件夹，项目名填 `demo`，把文件类型改成 `.json`。预览时应该只有 `settings.json`。
+3. 连接后在 Gemini 网页里问下面这句。
+
+> @ProjectReader 请读 demo 里的 settings.json。游戏多久自动保存一次？最多留几个备份？请标出行号。
+
+对照 [原文件](demo/settings.json)，第 2 行是 **45 秒**，第 3 行是 **3 个备份**。想确认它读到了你电脑上的版本，可以把本地的 45 改成 60，保存后让它重新读取。文件内容改了不用重启。改了共享范围则需要重启并更新临时链接。
 
 ## 怎么用
 
@@ -24,7 +36,7 @@
 
 ## 让 AI 帮你装
 
-在 Windows 11 上，把这段话复制给 Claude Code 或 Codex。
+在 Windows 11 上，把这段话复制给 Claude Code 或 Codex。[给 AI 的操作指南](AGENTS.md) 也写好了。
 
 ```text
 请安装 https://github.com/edwinzhu68-ops/gemini-local-files-mcp
@@ -33,7 +45,7 @@
 最后请通过 Gemini 网页读取我指定的测试文件第一行，和本地原文对照。
 ```
 
-**开始共享前请注意**，Gemini 需要通过 HTTPS 访问你的电脑。工具可以通过 Cloudflare 生成临时链接，不用买域名。**拿到完整链接的人也能读取你开放的内容，包括相关 Git 历史。** 请先用不含隐私的测试文件夹，不要把链接发给别人。读取的内容会交给 Google 处理。
+**共享前请注意**，Gemini 需要通过 HTTPS 访问你的电脑。工具可以通过 Cloudflare 生成临时链接，不用买域名。**拿到完整链接的人也能读取你开放的内容，包括相关 Git 历史。** 请先用不含隐私的测试文件夹，不要把链接发给别人。读取的内容会交给 Google 处理。
 
 - 只想让 Gemini 网页读文件，装 [reader 文件夹里的 ProjectReader](reader/README.md)。你的账号需要能在 [Gemini 开发者模式](https://gemini.google.com/devmode?hl=en) 添加连接。
 - 还想让 Claude 或 Codex 直接提问，再装下面的对话桥和 Chrome 扩展。不用装 Gemini 桌面版，也不用 API 密钥。
@@ -85,24 +97,27 @@ Codex 也可以在 `~/.codex/config.toml` 里添加下面这段。已经用命�
 command = "D:/Tools/gemini-local-files-mcp/.venv/Scripts/python.exe"
 args = ["-X", "utf8", "D:/Tools/gemini-local-files-mcp/bridge.py", "Codex"]
 startup_timeout_sec = 30
-tool_timeout_sec = 1300
 ```
 
 </details>
 
 ## 常见问题
 
+**为什么有的任务能读，另一个却说没有工具？**
+
+先核对项目名和目录。在 Gemini 新对话里用 `@ProjectReader` 要求读取一个明确的文件，在 reader 目录运行 `bridge.cmd status` 看最近的读文件记录。`gemini_status` 显示的是本地保存的配置，正在运行的服务可能还在用旧范围。可让 Gemini 调用 `list_projects` 查看实际范围。模型报告没工具或配额不足时，那次审查没有完成。
+
 **助手说找不到工具，怎么办？**
 
-先确认做过安装第 5 步，再完全退出并重新打开助手。让它“调用 gemini_status，检查扩展是否已连接”。如果显示 `connected: false`，打开 Chrome，点地址栏旁的拼图图标，再点 **Gemini Chat MCP** 重连。连接成功后还要确认网页已登录。
+先确认做过对话桥安装第 5 步，再完全退出并重新打开助手。让它“调用 gemini_status，检查扩展是否已连接”。如果显示 `connected: false`，打开 Chrome，点地址栏旁的拼图图标，再点 **Gemini Chat MCP** 重连。连接成功后还要确认网页已登录。
 
 **等了很久，要再发一次吗？**
 
-先别重发。可以告诉助手“用刚才的任务编号继续取结果”。如果它说不确定有没有发出去，先看 Gemini 原对话。请保持 Chrome 和原会话开着，关闭后工具无法主动把答案送进已关闭的聊天。
+只要 Gemini 还在回答，桥会继续等，Carbon 也没有回答时限。请保持 Chrome 和原会话开着。若网页显示“出现错误”和“重试”，这轮已失败，请先核对原标签页。别在网页和助手两边同时重发。
 
-**为什么有些标签页还在？**
+**标签页关了，还能接着问吗？**
 
-答完后，工具会关闭没有草稿的后台任务页。当前选中的页和出错的页会留下。全部答完就能关闭专用窗口。任务进行中请别刷新扩展、改模型或编辑输入框。
+可以。回答传回本机并保存后，工具会关闭自己的任务页，当前选中的也会关。说“接着刚才的对话问”，助手就能用原来的 `chat_id` 重新打开 Gemini 对话。请保留 Google 端的对话和本地 `.runtime` 目录。出错、检测到拒答、有草稿、固定或被移到其他窗口的页面会保留。
 
 **Claude 问过的问题，Codex 能接着问吗？**
 
@@ -115,8 +130,8 @@ tool_timeout_sec = 1300
 <details>
 <summary>更新、长任务超时和卸载</summary>
 
-- **更新**时先等所有任务结束。在原目录更新程序文件，保留 `.runtime`，重新运行 `setup.cmd`。在 `chrome://extensions` 找到 Gemini Chat MCP，点开关旁边的圆形箭头 ↻，再重启助手。已经注册过的命令不用重复执行。
-- **长任务超时**时，可以告诉助手“每次等 25 秒，没答完就自动续查”。Codex 用户也可以在已有的 `[mcp_servers.gemini_chat]` 下设置 `tool_timeout_sec = 1300`。
+- **更新**时先等任务结束。在原目录更新程序文件，保留 `.runtime` 和 `reader/local.json`，重新运行 `setup.cmd`。本版会检测本机扩展文件的变化，等桥里的任务完成再刷新，不会自行下载更新。从没有此功能的旧版升级时，先在 `chrome://extensions` 点一次 Gemini Chat MCP 的 ↻。手动刷新会打断在途任务。更新助手端的工具后请重开助手，已注册的命令不用重复执行。
+- **助手提前结束等待**时，后台仍可继续取回答。客户端可能对单次调用限时，可以让助手保留任务编号，自动续查到完成。别重新发送问题。
 - **卸载**时，用命令安装的用户运行 `codex mcp remove gemini_chat` 或 `claude mcp remove gemini_chat -s user`。手动配置的用户移除对应配置项。重启助手，双击 `reader/stop.cmd` 停止文件共享，在 Gemini 中移除 ProjectReader，再从 Chrome 移除扩展，在安装目录的命令提示符里运行 `.venv\Scripts\python.exe native.py remove`。卸载不会清除 Google 端的对话。
 
 </details>

@@ -1,5 +1,6 @@
 """Chrome native messaging. One signed-in Chrome profile per installation."""
 
+import hashlib
 import json
 import msvcrt
 import os
@@ -11,13 +12,14 @@ import time
 import winreg
 from pathlib import Path
 
-from jobs import BASE, DIR, get, save
+from jobs import BASE, DIR, declined, get, save
 
 NAME = "org.geminichat.bridge"
 KEY = r"Software\Google\Chrome\NativeMessagingHosts" + "\\" + NAME
 ORIGIN = "chrome-extension://fbhkfgjeebkegidcaehnmpnidgnndiol/"
 MANIFEST = DIR / "host.json"
 LIVE = DIR / "connected.json"
+OUTPUT_LOCK = threading.Lock()
 
 
 def register(remove=False):
@@ -58,10 +60,34 @@ def read_messages(active):
             if token not in active:
                 continue
             save(DIR / f"response-{token}.json", msg)
+            if msg["state"] == "finished":
+                # Only a durable reply can retire its originating tab.
+                post({"action": "stored", "job_id": token,
+                      "close": not declined(msg.get("answer", ""))})
             if msg["state"] in ("finished", "error", "uncertain"):
                 active.discard(token)
     finally:
         os._exit(0)
+
+
+def extension_version():
+    folder = BASE / "extension"
+    try:
+        manifest = (folder / "manifest.json").read_bytes()
+        json.loads(manifest)
+        files = [manifest, (folder / "worker.js").read_bytes(), (folder / "page.js").read_bytes()]
+        if all(data.strip() for data in files):
+            return hashlib.sha256(b"\0".join(files)).hexdigest()
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def post(data):
+    payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    with OUTPUT_LOCK:
+        sys.stdout.buffer.write(struct.pack("<I", len(payload)) + payload)
+        sys.stdout.buffer.flush()
 
 
 def serve():
@@ -72,7 +98,9 @@ def serve():
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         active = set()
         threading.Thread(target=read_messages, args=(active,), daemon=True).start()
-        save(LIVE, {"pid": os.getpid()})
+        loaded = previous = extension_version()
+        save(LIVE, {"pid": os.getpid(), "extension": loaded})
+        next_check = time.monotonic() + 5
         while True:
             os.utime(LIVE)
             for path in DIR.glob("request-*.json"):
@@ -82,15 +110,26 @@ def serve():
                     data = get(path)
                     if time.time() >= data["expires"]:
                         path.unlink(missing_ok=True)
+                        save(DIR / f"response-{path.stem[8:]}.json",
+                             {"state": "error", "message": "扩展未及时接收请求，未发送。"})
                         continue
                     path.rename(path.with_suffix(".claimed"))
                 except FileNotFoundError:
                     continue
                 path.with_suffix(".claimed").unlink()
                 active.add(data["job_id"])
-                payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-                sys.stdout.buffer.write(struct.pack("<I", len(payload)) + payload)
-                sys.stdout.buffer.flush()
+                post(data)
+            if time.monotonic() >= next_check:
+                # Wait for a stable local update and an empty job queue.
+                current = extension_version()
+                if current and current == previous and current != loaded and not active:
+                    save(LIVE, {"pid": os.getpid(), "reloading": True})
+                    post({"action": "reload"})
+                    # The reader thread is blocked on Chrome's stdin. The message is
+                    # already flushed. Do not finalize a buffered stream in use.
+                    os._exit(0)
+                previous = current
+                next_check = time.monotonic() + 5
             time.sleep(0.6)
 
 

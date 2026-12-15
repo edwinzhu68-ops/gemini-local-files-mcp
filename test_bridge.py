@@ -61,6 +61,30 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, final)
         submit.assert_called_once()
 
+    async def test_slow_replies_have_no_default_deadline(self):
+        pending = dict(state="waiting", job_id="slow")
+        final = dict(state="finished", job_id="slow", answer="done")
+        for batch in (False, True):
+            with patch.object(self.bridge, "time") as clock, patch.object(
+                jobs, "start", return_value=pending.copy()
+            ) as submit, patch.object(jobs, "result", side_effect=[pending, final]):
+                clock.monotonic.side_effect = range(0, 100000, 3600)
+                if batch:
+                    result = await self.bridge.gemini_parallel(
+                        self.ctx, [self.bridge.Question(prompt="check")]
+                    )
+                    row = result["results"][0]
+                else:
+                    row = await self.bridge.gemini_new_chat(self.ctx, "check")
+                self.assertEqual(row["answer"], "done")
+                submit.assert_called_once()
+
+    async def test_poll_does_not_cancel_job(self):
+        row = dict(state="waiting", job_id="slow")
+        with patch.object(jobs, "start", return_value=row), patch.object(jobs, "result") as read:
+            self.assertEqual(await self.bridge.gemini_new_chat(self.ctx, "test", wait_seconds=0), row)
+            read.assert_not_called()
+
 
 class BridgeTests(unittest.TestCase):
     def test_default_model(self):

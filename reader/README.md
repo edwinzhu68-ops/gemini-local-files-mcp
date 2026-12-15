@@ -1,5 +1,7 @@
 # Gemini Local MCP · ProjectReader
 
+[English](README.en.md) · [返回首页](../README.md)
+
 让 Gemini 在对话中按需读取本机多个项目的源码、查找文件、搜索文本、查看 Git 提交与单文件差异。使用官方 Python MCP SDK，通过 Streamable HTTP 提供只读服务。无需模拟按键、监控聊天框、单独申请模型 API 密钥或购买域名。
 
 ## 先了解数据范围

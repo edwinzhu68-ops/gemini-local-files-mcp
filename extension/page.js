@@ -95,7 +95,20 @@
         (job.url !== home && link !== job.url)) throw Error("对话已切换，请核对原会话");
     const turn = all(".conversation-container").at(-1);
     const query = turn?.querySelector("user-query,.query-text");
-    if (!query?.innerText.includes(job.marker)) return {};
+    if (!query?.innerText.includes(job.marker)) {
+      if (job.bound && query?.innerText && !stop())
+        throw Error("当前页面的最新消息不属于这个任务，请核对原会话。");
+      return {};
+    }
+    // Gemini may end the turn with a retry panel instead of an answer.
+    // Ignore retry labels in the user's question and in generated examples.
+    const retry = [...turn.querySelectorAll('button,[role="button"]')].find(e =>
+      e.getClientRects().length && enabled(e) &&
+      !e.closest("user-query,.query-text,message-content,.markdown") &&
+      /^(重试|再试一次|retry|try again)$/i.test(label(e)));
+    if (retry && !stop()) {
+      return {failure: "Gemini 网页显示错误并提供重试。本轮没有完整回答，请核对原标签页。", url: link};
+    }
     const response = turn.querySelector("model-response,.model-response-text");
     const answer = [...(response?.querySelectorAll("message-content") || [])]
       .map(e => e.innerText.trim()).filter(Boolean).join("\n") ||
@@ -120,7 +133,12 @@
         return {ok: true};
       }
       if (op === "read") return read(job);
-      if (op === "clean") return {ok: url() === job.url && empty(field()) && !stop()};
+      if (op === "clean") {
+        const turn = all(".conversation-container").at(-1);
+        const query = turn?.querySelector("user-query,.query-text");
+        return {ok: url() === job.url && empty(field()) && !stop() &&
+          !!query?.innerText.includes(job.marker)};
+      }
     } catch (e) {
       return {error: e.message};
     }

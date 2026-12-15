@@ -69,12 +69,12 @@ server = FastMCP(
 )
 
 
-async def deliver(ctx: Context, row: dict, seconds: int) -> dict:
+async def deliver(ctx: Context, row: dict, seconds: int | None) -> dict:
     """Keep the original MCP request open. Each request owns its own job ID."""
     started = time.monotonic()
-    deadline = started + min(max(0, seconds), 1250)
+    deadline = None if seconds is None else started + max(0, seconds)
     while row["state"] in ("queued", "opening", "sending", "waiting"):
-        remaining = deadline - time.monotonic()
+        remaining = 8 if deadline is None else deadline - time.monotonic()
         if remaining <= 0:
             break
         await ctx.report_progress(
@@ -90,7 +90,7 @@ async def gemini_new_chat(
     prompt: str,
     model: Model = "carbon",
     effort: Effort = "current",
-    wait_seconds: int = 1250,
+    wait_seconds: int | None = None,
     transport: Transport = "auto",
     project: str = "",
 ) -> dict:
@@ -107,7 +107,7 @@ async def gemini_reply(
     prompt: str,
     model: Model = "carbon",
     effort: Effort = "current",
-    wait_seconds: int = 1250,
+    wait_seconds: int | None = None,
     project: str = "",
 ) -> dict:
     """Continue chat_id. Omit wait_seconds to receive the answer in this call. Check for refusals."""
@@ -117,7 +117,7 @@ async def gemini_reply(
 
 
 @server.tool()
-async def gemini_parallel(ctx: Context, questions: list[Question], wait_seconds: int = 1250) -> dict:
+async def gemini_parallel(ctx: Context, questions: list[Question], wait_seconds: int | None = None) -> dict:
     """Run independent questions in separate tabs. Set project per question for ProjectReader.
     Returns results in input order to this conversation. Never resend successful items.
     """
@@ -139,10 +139,10 @@ async def gemini_parallel(ctx: Context, questions: list[Question], wait_seconds:
 
     rows = await asyncio.gather(*(submit(i, q) for i, q in enumerate(questions, 1)))
     started = time.monotonic()
-    deadline = started + min(max(0, wait_seconds), 1250)
+    deadline = None if wait_seconds is None else started + max(0, wait_seconds)
     while True:
         pending = [r for r in rows if r["state"] in ("queued", "opening", "sending", "waiting")]
-        remaining = deadline - time.monotonic()
+        remaining = 4 if deadline is None else deadline - time.monotonic()
         if not pending or remaining <= 0:
             break
         await ctx.report_progress(
@@ -158,7 +158,7 @@ async def gemini_parallel(ctx: Context, questions: list[Question], wait_seconds:
 
 
 @server.tool()
-async def gemini_result(ctx: Context, job_id: str, wait_seconds: int = 1250) -> dict:
+async def gemini_result(ctx: Context, job_id: str, wait_seconds: int | None = None) -> dict:
     """Retrieve an existing job without resending. Omit wait_seconds to wait for completion."""
     return await deliver(ctx, jobs.result(job_id), wait_seconds)
 

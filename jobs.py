@@ -42,7 +42,7 @@ def get(path):
 
 
 def result(job_id, wait_seconds=0):
-    end = time.monotonic() + min(max(wait_seconds, 0), 50)
+    end = None if wait_seconds is None else time.monotonic() + max(wait_seconds, 0)
     path = file("job", job_id)
     while True:
         info = get(path)
@@ -55,13 +55,13 @@ def result(job_id, wait_seconds=0):
             return dict(
                 final, state="uncertain", message="Worker closed. Check Gemini before resending."
             )
-        if time.monotonic() >= end:
+        if end is not None and time.monotonic() >= end:
             return info
         time.sleep(0.5)
 
 
 def start(
-    client, prompt, chat_id="", model="carbon", effort="current", wait_seconds=35, transport="auto"
+    client, prompt, chat_id="", model="carbon", effort="current", wait_seconds=None, transport="auto"
 ):
     if not prompt.strip() or len(prompt) > 24000 or "\x00" in prompt:
         raise ValueError("Message must contain 1–24000 text characters.")
@@ -93,16 +93,13 @@ def start(
 
 @contextmanager
 def exclusive(name):
-    deadline = time.monotonic() + 300
     with (DIR / (name + ".lock")).open("a+b") as guard:
         guard.seek(0)
         while True:
             try:
                 msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
                 break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise RuntimeError("会话正忙，排队已超时，未发送。")
+            except PermissionError:
                 time.sleep(0.5)
         yield
 
@@ -113,7 +110,9 @@ HOME = "https://gemini.google.com/app"
 def connected():
     try:
         live = DIR / "connected.json"
-        return time.time() - live.stat().st_mtime < 8 and psutil.pid_exists(get(live)["pid"])
+        state = get(live)
+        return (not state.get("reloading") and time.time() - live.stat().st_mtime < 8
+                and psutil.pid_exists(state["pid"]))
     except (OSError, ValueError, KeyError):
         return False
 
@@ -127,6 +126,8 @@ def declined(reply):
         fragment in reply
         for fragment in (
             "我只是一个语言模型",
+            "未挂载本地文件系统读取工具",
+            "工具调用配额为 0",
             "我只是一个文本 AI",
             "请恕我爱莫能助",
             "I seem to be encountering an error",
@@ -172,6 +173,8 @@ def work(job):
                 if not valid_url(url):
                     raise ValueError("会话地址无效")
             marker = f"[{state['client']}-{job[:10]}]"
+            host_pid = get(DIR / "connected.json")["pid"]
+            expires = time.time() + 15
             save(
                 request,
                 dict(
@@ -181,17 +184,20 @@ def work(job):
                     url=url,
                     model=model,
                     effort=effort,
-                    expires=time.time() + 15,
+                    expires=expires,
                 ),
             )
             pending = True
-            # Allow for the extension's launch queue, page setup and generation.
-            deadline = time.monotonic() + 915
-            while time.monotonic() < deadline:
+            while True:
                 if response.exists():
                     info = get(response)
                     stage = info["state"]
                     if stage in ("error", "uncertain"):
+                        link = info.get("url")
+                        if link and valid_url(link) and url in (HOME, link):
+                            save(chatpath, dict(url=link, transport="chrome"))
+                            state.update(chat_id=chat_id, url=link,
+                                         window_id=info.get("windowId"), tab_id=info.get("tabId"))
                         update(state=stage, message=info["message"])
                         return
                     if stage != state["state"]:
@@ -211,10 +217,15 @@ def work(job):
                         update(state=stage, **fields)
                         if stage == "finished":
                             return
-                if not connected():
+                if request.exists():
+                    # An idle reload may have started just before this request arrived.
+                    if time.time() > expires:
+                        raise RuntimeError("扩展未接收请求。")
+                    if connected():
+                        host_pid = get(DIR / "connected.json")["pid"]
+                elif not connected() or get(DIR / "connected.json")["pid"] != host_pid:
                     raise RuntimeError("Chrome 扩展连接已断开，请核对原标签页。")
                 time.sleep(0.5)
-            raise RuntimeError("等待超时，请核对 Gemini 对话。")
     except Exception as exc:
         if pending:
             try:

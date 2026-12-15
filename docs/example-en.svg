@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="314" viewBox="0 0 1120 314" role="img" aria-labelledby="title">
+  <title id="title">Selected files · ProjectReader · Gemini Web</title>
+  <rect width="1120" height="314" rx="22" fill="#101c32"/>
+  <g font-family="Segoe UI, Microsoft YaHei, sans-serif">
+    <path d="M44 69V45q0-9 9-9h29l12 11h41q9 0 9 9v13" fill="#e9a53e"/>
+    <rect x="44" y="53" width="100" height="30" rx="8" fill="#ffcf75"/>
+    <text x="165" y="70" font-size="24" font-weight="600" fill="#f2f6ff">Selected files</text>
+    <rect x="44" y="96" width="394" height="182" rx="14" fill="#1f314d"/>
+    <g font-family="Consolas,monospace" font-size="21">
+      <text x="64" y="131" fill="#dae7fc">demo/settings.json</text>
+      <path stroke="#40516a" d="M64 148h351"/>
+      <rect x="57" y="166" width="368" height="41" rx="6" fill="#134947"/>
+      <text x="69" y="193" fill="#8ef4d5">2  "autosave_seconds": 45,</text>
+      <text x="69" y="241" fill="#b6c8e1">3  "backup_slots": 3</text>
+    </g>
+    <path d="M451 161h198m-13-11 14 11-14 11" stroke="#6ef1c1" stroke-width="3" fill="none"/>
+    <g text-anchor="middle">
+      <text x="549" y="141" fill="#95ffdb" font-size="21" font-weight="600">ProjectReader</text>
+      <text x="549" y="200" fill="#c7d6ed" font-size="19">Read only · HTTPS</text>
+    </g>
+    <rect x="664" y="36" width="412" height="242" rx="16" fill="#f3f7ff"/>
+    <path d="M701 52q3 16 19 19-16 3-19 19-3-16-19-19 16-3 19-19" fill="#365ce2"/>
+    <text x="731" y="79" fill="#20304a" font-size="24" font-weight="700">Gemini Web</text>
+    <rect x="687" y="104" width="366" height="48" rx="16" fill="#dde8fd"/>
+    <text x="703" y="135" font-size="20" fill="#193459">How often does the game save?</text>
+    <text x="689" y="203" font-size="29" font-weight="700" fill="#123554">Every 45 seconds.</text>
+    <text x="690" y="245" font-size="19" fill="#506887">Source  ·  settings.json, line 2</text>
+  </g>
+</svg>
