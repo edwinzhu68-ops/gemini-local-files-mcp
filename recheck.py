@@ -25,6 +25,7 @@ def restore(token, probe):
             backup.write(path.read_bytes())
         original.pop("message", None)
         original.update(state="finished", phase="complete", monitoring=False, recovered_by=probe,
+                        reader_decisions=row.get("reader_decisions", []),
                         checked_at=row["checked_at"], answer_chars=len(row["answer"]),
                         **jobs.answer_fields(row["answer"]))
         jobs.save(path, original)

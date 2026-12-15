@@ -61,6 +61,19 @@ test("only a matching native ProjectReader card gets one click", async () => {
   assert.equal(local.approve(response,{marker:"tag"}),true);
   local.approve(response,{marker:"tag"});
   assert.equal(clicked,1);
+  const permanent = name => ({...card,innerText:card.innerText+"\n"+name,
+    querySelectorAll:()=>[...card.querySelectorAll(),{...visible,getAttribute:()=>name,click:()=>clicked+=10}]});
+  assert.ok(local.approve({querySelectorAll:()=>[permanent("始终允许")]},{marker:"tag"}));
+  assert.equal(clicked,2);
+  policy.preferAlways=true;
+  for (const name of ["始终允许","Always allow"]) {
+    const choice=permanent(name);
+    assert.ok(local.approve({querySelectorAll:()=>[choice]},{marker:"tag"}));
+    assert.equal(local.approve({querySelectorAll:()=>[{...choice,innerText:choice.innerText.replaceAll("ProjectReader","Other")}]},{marker:"tag"}),false);
+  }
+  assert.equal(clicked,22);
+  assert.ok(local.approve({querySelectorAll:()=>[{...card}]},{marker:"tag"}));
+  assert.equal(clicked,23);
 });
 
 test("only a native consent decision can extend a marked chat", async () => {
@@ -73,6 +86,9 @@ test("only a native consent decision can extend a marked chat", async () => {
   const first = {querySelector:()=>({innerText:marker}),querySelectorAll:()=>[card]};
   const second = {querySelector:()=>decision,querySelectorAll:()=>[]};
   assert.ok(ctx.belongs([first,second],marker));
+  const history=[];
+  assert.ok(ctx.belongs([first,{...second,querySelector:()=>({innerText:"始终允许"})}],marker,history));
+  assert.equal(JSON.stringify(history),JSON.stringify([{tool:"read_file",allowed:true}]));
   const hidden = {querySelector:()=>({innerText:"", textContent:marker}),
     querySelectorAll:()=>[{...card,innerText:"",textContent:'ProjectReaderLet Gemini use "read file" from ProjectReader'}]};
   const allowed = {querySelector:()=>decision,querySelectorAll:()=>[card]};

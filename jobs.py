@@ -38,7 +38,13 @@ def save(path, value):
 
 
 def get(path):
-    return json.loads(path.read_text(encoding="utf8"))
+    for attempt in range(8):
+        try:
+            return json.loads(path.read_text(encoding="utf8"))
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.025)
 
 
 def settled(info):
@@ -127,6 +133,7 @@ def reader_grant(account, project):
         folder = Path(pointer.read_text(encoding="utf8").strip()) if pointer.exists() else BASE / "reader"
         cfg = get(folder / "local.json")[project]
         return dict(project=project, folders=cfg.get("folders", {}), files=cfg.get("files", []),
+                    preferAlways=bool(account) and policy.get("prefer_always") is True,
                     git=cfg.get("git_access", True) and not cfg.get("worktree_repo"))
     except (OSError, TypeError, ValueError, KeyError, AttributeError):
         return None
@@ -178,7 +185,11 @@ def classified(info):
         row.pop("answer", None)
         row.pop("possible_refusal", None)
         return row
-    return dict(info, **answer_fields(reply))
+    row = dict(info, **answer_fields(reply))
+    if row.get("reader_warning") == READER_MISSING and any(
+            item.get("allowed") for item in row.get("reader_decisions", [])):
+        row["reader_warning"] = "网页已记录允许 ProjectReader 请求，但回答报告无法读取。未证实文件内容已返回，不能当作已完成复审。"
+    return row
 
 
 def reader_warning(reply):
@@ -205,6 +216,8 @@ def answer_fields(reply):
 
 
 def declined(reply):
+    if re.fullmatch(r"\s*我只会生成文本[，, ]+你提出的问题超出了我的程序逻辑范畴[。！!\s]*", reply):
+        return True
     if re.fullmatch(r"\s*(?:抱歉[，,。 ]*)?(?:由于|受)程序代码的局限[，, ]*我(?:没法|无法|不能)(?:办到|做到)[。！!\s]*", reply):
         return True
     if reader_warning(reply) == READER_MISSING:
@@ -307,6 +320,7 @@ def work(job):
                         return
                     if stage != state["state"] or (stage == "approval_required" and info.get("url") and not state.get("url")):
                         fields = {k: info[k] for k in ("model", "effort", "levels")}
+                        fields.update({k: info[k] for k in ("reader_selected", "reader_decisions") if k in info})
                         fields.update(window_id=info.get("windowId"), tab_id=info.get("tabId"))
                         if stage == "approval_required":
                             fields.update(message=info["message"], monitoring=True)

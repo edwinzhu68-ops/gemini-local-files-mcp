@@ -125,6 +125,9 @@
     ["git_history", ["project","path","count"]],
     ["git_diff", ["project","path","base","target","start"]]
   ]);
+  const once = /^(允许|允许一次|Allow|Allow once)$/i;
+  const always = /^(始终允许|总是允许|Always allow|Allow always)$/i;
+  const deny = /^(拒绝|Deny|Reject|Decline)$/i;
   function permitted(text, policy) {
     const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     if (lines.shift() !== "ProjectReader") return false;
@@ -132,8 +135,10 @@
     if (!title || lines.shift() !== "Tool: " + title[1]) return false;
     const name = title[1].toLowerCase().replaceAll(" ", "_");
     if (!tools.has(name) || (name.startsWith("git_") && !policy.git)) return false;
-    if (!/^(允许|Allow|Allow once|允许一次)$/i.test(lines.pop()) ||
-        !/^(拒绝|Deny|Reject|Decline)$/i.test(lines.pop())) return false;
+    const actions = [];
+    while (lines.length && [once, always, deny].some(re => re.test(lines.at(-1))))
+      actions.push(lines.pop());
+    if (!actions.some(a => deny.test(a)) || !actions.some(a => once.test(a) || always.test(a))) return false;
     const args = Object.create(null);
     for (const line of lines) {
       const match = line.match(/^([a-z_]+):\s*(.*)$/);
@@ -155,27 +160,37 @@
     if (cards.length !== 1 || !permitted(cards[0].innerText, grant)) return false;
     const card = cards[0];
     const buttons = [...card.querySelectorAll(".button-group button")].filter(b => b.getClientRects().length && enabled(b));
-    const allow = buttons.filter(b => /^(允许|Allow|Allow once|允许一次)$/i.test(label(b)));
-    if (buttons.length !== 2 || allow.length !== 1 || !buttons.some(b => /^(拒绝|Deny|Reject|Decline)$/i.test(label(b)))) return false;
     const previous = approved.get(card);
-    if (previous?.text === card.innerText) return Date.now() - previous.at < 5000;
+    if (previous?.text === card.innerText) return !buttons.length || Date.now() - previous.at < 5000;
+    const single = buttons.filter(b => once.test(label(b)));
+    const persistent = buttons.filter(b => always.test(label(b)));
+    if (single.length > 1 || persistent.length > 1 ||
+        buttons.length !== single.length + persistent.length + 1 ||
+        !buttons.some(b => deny.test(label(b)))) return false;
+    const allow = grant.preferAlways && persistent.length ? persistent : single;
+    if (!allow.length) return false;
     approved.set(card, {text: card.innerText, at: Date.now()});
     allow[0].click();
     return true;
   }
   // Gemini renders a consent decision as a separate user turn. Walk back
   // only across native, completed ProjectReader cards, never arbitrary turns.
-  function belongs(turns, marker) {
+  function belongs(turns, marker, decisions) {
     for (let i=turns.length-1; i>=0; --i) {
       const query = turns[i].querySelector("user-query,.query-text");
       // Gemini virtualizes older turns after several approval cards.
       const q = query?.innerText || query?.textContent || "";
       if (q.includes(marker)) return true;
-      if (!i || !/^(?:(?:你说|You said)\s*)?(允许|拒绝|Allow|Deny)(?:\s*\1)?$/i.test(q.trim())) return false;
+      if (!i || !/^(?:(?:你说|You said)\s*)?(允许|允许一次|始终允许|总是允许|拒绝|Allow|Allow once|Always allow|Allow always|Deny)(?:\s*\1)?$/i.test(q.trim())) return false;
       const cards = turns[i-1].querySelectorAll("model-response remy-confirmation-card-v2");
       if (cards.length !== 1 || !/^ProjectReader(?:\s|Let Gemini use)/.test((cards[0].innerText || cards[0].textContent || "").trim())) return false;
       const buttons = [...cards[0].querySelectorAll(".button-group button")];
-      if (buttons.length !== 2 || buttons.some(enabled)) return false;
+      if (![2,3].includes(buttons.length) || buttons.some(enabled)) return false;
+      if (decisions) {
+        const text = cards[0].innerText || cards[0].textContent || "";
+        const name = text.match(/Let Gemini use "([a-z_ ]+)" from ProjectReader/i)?.[1].toLowerCase().replaceAll(" ", "_");
+        decisions.unshift({tool: tools.has(name) ? name : "unknown", allowed: /允许|Allow/i.test(q)});
+      }
     }
     return false;
   }
@@ -193,23 +208,23 @@
       return {phase: "awaiting_marker", hidden: document.hidden};
     }
     // A tool consent card can be inside message-content and even have a Copy button.
-    // Never click either choice. Ignore permission examples inside the user's prompt.
+    // Only an explicitly granted native card may be clicked.
     const response = turn.querySelector("model-response,.model-response-text");
     const consent = el => {
       const text = el?.innerText || "";
-      if (!/ProjectReader/i.test(text)) return false;
+      if (!/ProjectReader/i.test(text) && !el?.querySelector?.("remy-confirmation-card-v2")) return false;
       const buttons = [...el.querySelectorAll('button,[role="button"]')].filter(b =>
         b.getClientRects().length && enabled(b) && !b.closest("user-query,.query-text,pre,code"));
-      return buttons.some(b => /^(允许|允许一次|Allow|Allow once)$/i.test(label(b))) &&
-        buttons.some(b => /^(拒绝|Deny|Reject|Decline)$/i.test(label(b)));
+      return buttons.some(b => once.test(label(b)) || always.test(label(b))) &&
+        buttons.some(b => deny.test(label(b)));
     };
     const card = text => /(?:Let Gemini use .{1,150} from ProjectReader|允许 Gemini 使用.{0,150}ProjectReader)/i.test(text)
-      && /(?:拒绝|Deny|Reject|Decline)\s+(?:允许|Allow)(?: once)?\s*$/i.test(text);
+      && /(?:拒绝|Deny|Reject|Decline)(?:\s+(?:始终允许|总是允许|允许一次|允许|Always allow|Allow always|Allow once|Allow)){1,2}\s*$/i.test(text);
     if (consent(response) || all('[role="dialog"],[role="alertdialog"]').some(consent) ||
         card(response?.innerText || "")) {
       stable = "";
       if (approve(response, job)) return {url: opening ? null : link, phase: "reader_approved"};
-      const message = "Gemini 正在请求 ProjectReader 授权。请本人到原会话核对并选择允许或拒绝，不要重发。";
+      const message = "Gemini 正在请求工具授权。请本人到原会话核对并选择允许或拒绝，不要重发。";
       return {url: opening ? null : link, phase: "approval_required", message,
               failure: job.approvalAware ? undefined : message};
     }
@@ -234,7 +249,12 @@
         hidden: document.hidden, answer_chars: answer?.length || 0,
         activity: response?.textContent?.length || 0};
     }
-    if (stable === answer) return {url: link, answer};
+    if (stable === answer) {
+      const reader_decisions = [];
+      if (!belongs(all(".conversation-container"), job.marker, reader_decisions))
+        throw Error("回答与原任务标记不符");
+      return {url: link, answer, reader_decisions};
+    }
     stable = answer;
     return {url: link};
   }
@@ -252,9 +272,19 @@
           if (job.url === home || url() !== job.url || !job.marker || job.prompt)
             throw Error("只读核对需要原会话和消息标记");
           observer = {url: job.url, marker: job.marker};
+          // Gemini initially loads only the last ten turns of longer chats.
+          let nextScroll = 0;
           try {
-            await until(() => url() === job.url && belongs(all(".conversation-container"), job.marker),
-              "未找到本轮标记", 20000);
+            await until(() => {
+              if (url() !== job.url) return false;
+              const turns = all(".conversation-container");
+              if (belongs(turns, job.marker)) return true;
+              if (turns.length && Date.now() >= nextScroll) {
+                turns[0].scrollIntoView({block:"start"});
+                nextScroll = Date.now() + 1100;
+              }
+              return false;
+            }, "未找到本轮标记", 20000);
           } catch {
             const turns = all(".conversation-container");
             const matched = turns.some(t => t.querySelector("user-query,.query-text")

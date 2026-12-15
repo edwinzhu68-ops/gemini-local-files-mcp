@@ -23,10 +23,12 @@
 **可选的自动授权。** 只在信任当前 Gemini 账号里名为 ProjectReader 的连接时开启。桥按页面显示的连接名识别，无法从授权卡片验证服务器地址。把下面一行保存到安装目录的 `.runtime/reader-consent.json`，将 `game` 换成自己的项目代号。没有这个文件时默认手动确认。
 
 ```json
-{"accounts":["default"],"extension":false,"projects":["game"]}
+{"accounts":["default"],"extension":false,"projects":["game"],"prefer_always":false}
 ```
 
-只对带 `project` 的新任务生效，支持列项目、找文件、搜索、读文件、查提交和查看差异。列项目会显示该连接的项目目录清单。文件请求仍受 ProjectReader 本地配置限制。切换账号需要另行指定代号。扩展模式设为 `true` 会信任装有扩展的 Chrome 账号，请只在一个个人资料启用。删除配置文件即可让后续任务恢复手动确认，已发出的任务继续沿用原设置。
+只对带 `project` 的新任务生效，支持列项目、找文件、搜索、读文件、查提交和查看差异。列项目会显示该连接的项目目录清单。文件请求仍受 ProjectReader 本地配置限制。切换账号需要另行指定代号。扩展模式设为 `true` 会信任装有扩展的 Chrome 账号，请只在一个个人资料启用。
+
+无头模式可把 `prefer_always` 设为 `true`。匹配到已授权的 ProjectReader 请求时，桥优先点“始终允许”，网页只提供“允许”就逐次点。Google 决定记住授权的范围和时长，可能覆盖同一连接下的其他项目。删除本机配置会停止新任务自动点击，已保存的网页授权需要在 Gemini 中撤销。回答里的 `reader_decisions` 记录网页显示的授权操作，不能证明读取成功。
 
 假设你把项目取名叫 `game`，装好后就可以这样问。
 

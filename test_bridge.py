@@ -76,6 +76,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(jobs.reader_grant("","demo"))
             self.assertIsNone(jobs.reader_grant("work","other"))
             grant = jobs.reader_grant("work","demo")
+            self.assertFalse(grant["preferAlways"])
+            jobs.save(root / "reader-consent.json", {"accounts":["work"],"projects":["demo"],"extension":True,"prefer_always":True})
+            self.assertTrue(jobs.reader_grant("work","demo")["preferAlways"])
+            self.assertFalse(jobs.reader_grant("","demo")["preferAlways"])
             self.assertNotIn("private",str(grant))
             self.assertEqual(grant["folders"],{"Src":[".cs"]})
             jobs.save(root / "local.json", {})
@@ -97,6 +101,14 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         poll.assert_not_called()
 
     async def test_legacy_card(self):
+        refusal = "我只会生成文本，你提出的问题超出了我的程序逻辑范畴。"
+        old_refusal = jobs.classified(dict(state="finished", answer=refusal, possible_refusal=False))
+        self.assertTrue(old_refusal["possible_refusal"] and old_refusal["review_blocked"])
+        self.assertFalse(jobs.declined("引用的文字为“" + refusal + "”"))
+        conflict = jobs.classified(dict(state="finished", answer="未挂载 ProjectReader",
+                                        reader_decisions=[dict(tool="read_file", allowed=True)]))
+        self.assertIn("已记录允许", conflict["reader_warning"])
+        self.assertTrue(conflict["review_blocked"])
         card = 'ProjectReader\nLet Gemini use "find files" from ProjectReader\nTool: find files\n拒绝\n允许'
         old = dict(state="finished", answer=card)
         row = jobs.classified(old)

@@ -262,6 +262,7 @@ async def ask(context, lock, state, chat, payload):
                 return
             if result.get("answer") and link == state.get("url") and link:
                 update(state="finished", phase="complete", checked_at=int(time.time()),
+                       reader_decisions=result.get("reader_decisions", []),
                        answer_chars=len(result["answer"]), **jobs.answer_fields(result["answer"]))
                 return
     except GoogleVerification as exc:

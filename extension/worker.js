@@ -179,7 +179,8 @@ async function run(channel, job) {
             await chrome.tabs.remove(tab.id);
           }
         });
-        post("finished", {...selection, url, answer: result.answer, windowId: tab.windowId, tabId: tab.id});
+        post("finished", {...selection, url, answer: result.answer, reader_decisions: result.reader_decisions,
+                          windowId: tab.windowId, tabId: tab.id});
         finished = true;
         waiting.delete(tab.id);
         return;
