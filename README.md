@@ -20,6 +20,14 @@
 
 ## 怎么用
 
+**可选的自动授权。** 只在信任当前 Gemini 账号里名为 ProjectReader 的连接时开启。桥按页面显示的连接名识别，无法从授权卡片验证服务器地址。把下面一行保存到安装目录的 `.runtime/reader-consent.json`，将 `game` 换成自己的项目代号。没有这个文件时默认手动确认。
+
+```json
+{"accounts":["default"],"extension":false,"projects":["game"]}
+```
+
+只对带 `project` 的新任务生效，支持列项目、找文件、搜索、读文件、查提交和查看差异。列项目会显示该连接的项目目录清单。文件请求仍受 ProjectReader 本地配置限制。切换账号需要另行指定代号。扩展模式设为 `true` 会信任装有扩展的 Chrome 账号，请只在一个个人资料启用。删除配置文件即可让后续任务恢复手动确认，已发出的任务继续沿用原设置。
+
 假设你把项目取名叫 `game`，装好后就可以这样问。
 
 **在 Gemini 网页里直接问**
@@ -30,7 +38,11 @@
 
 > 用 gemini_parallel 查 game 项目，每题的 project 都填 game。让 Carbon 查存档，Hydrogen 查界面按键。让 Gemini 自己读文件，别把源码贴进问题里。两份结果都回到这里，再帮我逐条核实。
 
-两个问题会在同一个 Chrome 窗口里分别打开标签页。扩展会自己切换标签页，你可以继续做别的事。保留原对话并让 Chrome 开着就行。
+两个问题各用一个标签页。后台模式会自己启动 Chrome，扩展模式需要你保持 Chrome 开着。
+
+后台模式没有回答时限。如果页面没有可见进展，尚未取得会话网址满 3 分钟，或已有网址满 10 分钟，助手会收到 `stalled` 提示。后台继续收答。让助手按原任务编号查结果即可，不用重新提问。
+
+遇到 Google 人机验证时，后台模式会弹出专用 Chrome 窗口，请本人完成验证。若还有其他回答在生成，会先等它们结束再打开。验证后窗口自动关闭，后台继续尚未发送的任务。没自动关窗时，可以在进入 Gemini 后手动关闭专用窗口。只有 HTTP 429 限流提示时，请等待限制解除，不要连续重试。
 
 建议用默认的 **Carbon**。**Neon 有时答到一半会拒答**。可选模型和思考等级以你的账号为准。
 
@@ -48,7 +60,7 @@
 **共享前请注意**，Gemini 需要通过 HTTPS 访问你的电脑。工具可以通过 Cloudflare 生成临时链接，不用买域名。**拿到完整链接的人也能读取你开放的内容，包括相关 Git 历史。** 请先用不含隐私的测试文件夹，不要把链接发给别人。读取的内容会交给 Google 处理。
 
 - 只想让 Gemini 网页读文件，装 [reader 文件夹里的 ProjectReader](reader/README.md)。你的账号需要能在 [Gemini 开发者模式](https://gemini.google.com/devmode?hl=en) 添加连接。
-- 还想让 Claude 或 Codex 直接提问，再装下面的对话桥和 Chrome 扩展。不用装 Gemini 桌面版，也不用 API 密钥。
+- 还想让 Claude 或 Codex 直接提问，再装下面的对话桥。不用装 Gemini 桌面版，也不用 API 密钥。
 - 用完双击 `reader/stop.cmd` 关闭共享。重新启动临时隧道后链接会变，需要在 Gemini 里更新连接。
 
 ## 自己安装
@@ -61,9 +73,11 @@
 1. **准备好 Python 和 Chrome。** 安装 [Python 3.11](https://www.python.org/downloads/windows/)，安装时勾选 **Add Python to PATH**。在 Chrome 里登录 Gemini。
 2. **解压下载包。** [下载 ZIP](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/archive/refs/heads/main.zip)，右键选“全部解压”。打开解压后的文件夹，直到能同时看到 `setup.cmd` 和 `extension`。安装后别移动这个文件夹。
 3. **运行安装程序。** 在文件夹上方的地址栏输入 `cmd`，按回车。在弹出的黑色窗口输入 `setup.cmd`，再按回车。程序会安装所需组件、运行测试，并让 Chrome 能和这台电脑上的助手通信。看到两条安装命令后，先别关窗口。
-4. **加载扩展。** 在登录了 Gemini 的 Chrome 地址栏输入 `chrome://extensions`。打开 **开发者模式**，点 **加载已解压的扩展程序**，选择第 2 步看到的 `extension` 文件夹。只在一个 Chrome 个人资料里加载。
+4. **选择运行方式。** 试用后台模式就双击 `login.cmd`。在弹出的专用 Chrome 里登录使用 ProjectReader 的账号。进入 Gemini 后工具会尝试自动关窗，没关时可以自己关。以后登录有效时全程无窗口。想用原来的扩展就双击 `switch-account.cmd` 输入 `/chrome`，在日常 Chrome 打开 `chrome://extensions`，启用开发者模式，加载已解压的 `extension` 文件夹。
 5. **告诉助手去哪里找工具。** 回到黑色窗口，按下表操作。这一步做完，助手才能找到工具。
 6. **重新打开助手**，试试首页的查代码示例，把项目名换成你设置的名字。
+
+**换账号**时双击 `switch-account.cmd`，输入 `work`、`home` 等自取代号。每个代号只登录一个 Google 账号。选已有代号就能切回来。切换只影响新对话，追问仍使用原账号。其他账号需要单独配置 ProjectReader。登录资料保存在本机 `.runtime/profiles`，不要分享这个目录。登录失效时请确认当前要登录的是对应代号的原账号。
 
 | 你用的是 | 第 5 步怎么做 |
 | --- | --- |

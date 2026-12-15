@@ -1,0 +1,235 @@
+import asyncio
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import accounts
+import headless
+import jobs
+
+
+class AccountTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_close_single_logged_in_gemini(self):
+        from types import SimpleNamespace as Node
+        address = Node(Value="https://accounts.google.com/")
+        doc = Node(ControlType=1, GetValuePattern=lambda: address)
+        tab = Node(ControlType=2, GetChildren=lambda: [])
+        children = [tab, doc, Node(ControlType=1, GetValuePattern=lambda: None)]
+        window = Node(ControlType=0, GetChildren=lambda: children)
+        controls = [(Node(ControlType=3, Name="Google Account"), 1)]
+        ui = Node(ControlType=Node(DocumentControl=1, TabItemControl=2, HyperlinkControl=3,
+                                   ButtonControl=4), WalkControl=lambda _: controls)
+        self.assertFalse(accounts.ready(window, ui))
+        address.Value = jobs.HOME
+        self.assertFalse(accounts.ready(window, ui))
+        controls.append((Node(ControlType=4, Name="打开模式选择器"), 1))
+        self.assertTrue(accounts.ready(window, ui))
+        children.append(tab)
+        self.assertFalse(accounts.ready(window, ui))
+
+    def test_route(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)):
+            for bad in ["../x", "a/b", "a:b", "A", ""]:
+                with self.assertRaises(ValueError):
+                    accounts.profile(bad)
+            accounts.select("work")
+            self.assertEqual(jobs.account_for("", "auto"), "work")
+            accounts.select("home")
+            self.assertEqual(jobs.account_for("", "auto"), "home")
+            self.assertEqual(jobs.account_for("", "chrome"), "")
+            old = "a" * 24
+            jobs.save(jobs.file("chat", old), {"transport": "headless", "account": "work"})
+            self.assertEqual(jobs.account_for(old, "auto"), "work")
+            jobs.save(jobs.file("chat", old), {"transport": "chrome"})
+            self.assertEqual(jobs.account_for(old, "auto"), "")
+
+    async def test_login(self):
+        for answers, prompts in [([True], 0), ([False, True], 1), ([False, False], 1)]:
+            context = AsyncMock()
+            context.pages = [object()]
+            with patch.object(headless, "launch", return_value=context), \
+                    patch.object(headless, "signed_in", side_effect=answers), \
+                    patch.object(accounts, "login") as login:
+                if answers[-1]:
+                    self.assertIs(await headless.connect(None, "work"), context)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        await headless.connect(None, "work")
+                self.assertEqual(login.call_count, prompts)
+
+    @unittest.skipUnless(os.getenv("TEST_LOCAL_CHROME"), "optional local Chrome smoke test")
+    async def test_parallel_chrome(self):
+        # Intercept all requests. No live Google account or Google requests.
+        html = """<button aria-label="Google Account">user</button>
+        <button aria-label="Open mode picker Carbon">Carbon</button>
+        <button role="radio" aria-label="Carbon" aria-checked="true">Carbon</button>
+        <div class="ql-editor" contenteditable="true"></div>
+        <button onclick="send()">Send</button>
+        <div class="conversation-container"><user-query></user-query>
+        <model-response><message-content></message-content></model-response>
+        <button>Copy response</button></div>
+        <script>
+        function send(){
+          const q=document.querySelector('.ql-editor').innerText;
+          document.querySelector('user-query').innerText=q;
+          const suffix=({one:'aaaaaaaa',two:'bbbbbbbb',three:'cccccccc',four:'dddddddd'})[q.split(' ').pop()];
+          if(location.pathname==='/app')history.pushState({},'', '/app/'+suffix);
+          document.querySelector('message-content').innerText=q.split(' ').pop()+location.pathname;
+        }
+        </script>"""
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)), \
+                patch.object(accounts, "ROOT", Path(tmp) / "profiles"):
+            launch = headless.launch
+            counts = []
+
+            async def local(pw, name):
+                ctx = await launch(pw, name)
+                await ctx.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
+                ctx.on("page", lambda _: counts.append(len(ctx.pages)))
+                return ctx
+
+            def enqueue(i, prompt, url=jobs.HOME):
+                job = str(i) * 24
+                jobs.save(jobs.file("job", job), dict(job_id=job, pid=os.getpid(), state="opening", account="work"))
+                jobs.save(jobs.file("bg-work", job), dict(chat=str(i if i<5 else 2)*24,
+                    payload=dict(url=url, marker="[Local-" + job[:10] + "]", prompt=prompt,
+                                 model="carbon", effort="current")))
+
+            with patch.object(headless, "launch", local), patch.object(accounts, "login") as login:
+                enqueue(1, "one")
+                enqueue(2, "two")
+                enqueue(3, "three")
+                enqueue(4, "four")
+                await asyncio.wait_for(headless.serve("work"), 35)
+                self.assertGreaterEqual(max(counts), 3)
+                for i, expected in [(1, "one/app/aaaaaaaa"), (2, "two/app/bbbbbbbb"),
+                                    (3,"three/app/cccccccc"), (4,"four/app/dddddddd")]:
+                    row = jobs.result(str(i)*24)
+                    self.assertEqual(row.get("chat_id"),str(i)*24)
+                    self.assertEqual(row.get("answer"), expected, row)
+                    self.assertEqual(row["phase"], "complete")
+                    self.assertEqual(row["answer_chars"], len(expected))
+                enqueue(5, "again", jobs.get(jobs.file("chat", "2"*24))["url"])
+                await asyncio.wait_for(headless.serve("work"), 35)
+                self.assertEqual(jobs.result("5"*24)["answer"], "again/app/bbbbbbbb")
+                login.assert_not_called()
+
+    def test_stall_is_not_a_reply_deadline(self):
+        p = headless.Progress()
+        row = dict(phase="generating")
+        self.assertIsNone(p.check(row, 0))
+        self.assertIn("网址", p.check(row, 180))
+        row["url"] = jobs.HOME + "/abcdef123456"
+        self.assertIsNone(p.check(row, 181))
+        for i in range(1, 16):
+            row["activity"] = i
+            self.assertIsNone(p.check(row, 181 + 500*i))
+        self.assertIn("继续收答", p.check(row, 9000))
+        self.assertIsNone(p.check(dict(row,answer="done",phase=None),9001))
+
+    async def test_redirect_handling_before_entry(self):
+        page = AsyncMock()
+        page.url = jobs.HOME + "#fresh"
+        await headless.verify_entry(page, jobs.HOME)
+        page.wait_for_url.assert_not_awaited()
+        page.wait_for_url.side_effect = headless.BrowserTimeout("route changed")
+        page.url = jobs.HOME + "/aaaaaaaa"
+        with self.assertRaises(RuntimeError):
+            await headless.verify_entry(page, jobs.HOME + "/bbbbbbbb")
+        page.goto.assert_not_awaited()
+        page.url = "https://accounts.google.com/"
+        with self.assertRaisesRegex(RuntimeError, "登录"):
+            await headless.verify_entry(page, jobs.HOME)
+        page.goto.assert_not_awaited()
+        page.url = "https://gemini.google.com/"
+        async def go(url, **kwargs):
+            page.url = url
+        page.goto.side_effect = go
+        await headless.verify_entry(page, jobs.HOME)
+        page.goto.assert_awaited_once()
+
+    async def test_google_verification_opens_one_window(self):
+        from types import SimpleNamespace
+        with self.assertRaisesRegex(RuntimeError,"429"):
+            headless.check_access(jobs.HOME, SimpleNamespace(status=429))
+        with self.assertRaises(headless.GoogleVerification):
+            headless.check_access("https://www.google.com/sorry/index")
+        context = AsyncMock()
+        context.pages = [object()]
+        with patch.object(headless, "launch", return_value=context), \
+                patch.object(headless, "signed_in", side_effect=[
+                    headless.GoogleVerification(), headless.GoogleVerification(), True]), \
+                patch.object(accounts, "login") as login:
+            with self.assertRaises(headless.GoogleVerification):
+                await headless.connect(None,"work",popup=False)
+            login.assert_not_called()
+            self.assertIs(await headless.connect(None,"work"),context)
+            login.assert_called_once_with("work")
+
+    async def test_parallel_verification_retries_only_unsent_pages_once(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)):
+            first, second = AsyncMock(), AsyncMock()
+            for ctx in (first, second):
+                ctx.new_page.return_value.url = "https://www.google.com/sorry/index"
+            for i in "1234":
+                token = i*24
+                jobs.save(jobs.file("job", token), dict(job_id=token, pid=os.getpid(),
+                          state="opening", account="work"))
+                jobs.save(jobs.file("bg-work", token), dict(chat=token,payload=dict(url=jobs.HOME)))
+            with patch.object(headless, "connect", side_effect=[first,second]), \
+                    patch.object(accounts,"login") as login:
+                await asyncio.wait_for(headless.serve("work"), 10)
+                login.assert_called_once_with("work")
+                for ctx in (first,second):
+                    self.assertEqual(ctx.new_page.await_count, 4)
+                    ctx.new_page.return_value.evaluate.assert_not_awaited()
+                    ctx.close.assert_awaited_once()
+                self.assertTrue(all(jobs.result(i*24)["state"]=="error" for i in "1234"))
+
+    async def test_background_progress(self):
+        import headless
+        page = AsyncMock()
+        ctx = AsyncMock()
+        ctx.new_page.return_value = page
+        page.url = jobs.HOME
+        link = jobs.HOME + "/abcdef123456"
+        page.evaluate.side_effect = [None, {"model":"carbon"}, {"ok":True},
+            {"phase":"generating", "hidden":True, "url":link, "answer_chars":15},
+            {"url":link, "answer":"finished"}]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)), \
+                patch.object(headless.asyncio, "sleep", new=AsyncMock()):
+            state = dict(job_id="d"*24, account="work")
+            await headless.ask(ctx, asyncio.Lock(), state, "e"*24, dict(marker="a", url=jobs.HOME))
+            page.bring_to_front.assert_awaited_once()
+            self.assertEqual(state["answer"], "finished")
+            self.assertTrue(state["checked_at"])
+
+    async def test_approval_keeps_original_tab_and_resumes(self):
+        page = AsyncMock()
+        ctx = AsyncMock()
+        ctx.new_page.return_value = page
+        page.url = jobs.HOME
+        link = jobs.HOME + "/abcdef123456"
+        approval = dict(phase="approval_required", url=link, message="请本人确认")
+        page.evaluate.side_effect = [None, {"model":"carbon"}, {"ok":True},
+                                     approval, approval, {"url":link, "answer":"done"}]
+        state = dict(job_id="b"*24, account="work")
+        observed = []
+        async def tick(_):
+            if state.get("state") == "approval_required":
+                row = jobs.result(state["job_id"], None)
+                self.assertTrue(row["monitoring"])
+                self.assertNotIn("answer", row)
+                page.close.assert_not_awaited()
+                observed.append(row["url"])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)), \
+                patch.object(headless.asyncio, "sleep", side_effect=tick):
+            await headless.ask(ctx, asyncio.Lock(), state, "c"*24, dict(marker="a", url=jobs.HOME))
+            self.assertEqual(observed, [link,link])
+            self.assertEqual(state["answer"], "done")
+            self.assertNotIn("message", state)
+            page.close.assert_awaited_once()
+            self.assertEqual(sum(len(c.args)>1 and c.args[1][0]=="send"
+                                 for c in page.evaluate.await_args_list), 1)

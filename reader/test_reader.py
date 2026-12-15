@@ -43,6 +43,39 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             include(self.item,self.root.parent,".cs")
 
+    def test_review_files(self):
+        (self.src/"change.diff").write_text("+added")
+        review = Project(self.src, {".":[".diff",".md"]}, git_access=False)
+        self.assertEqual(review.names(),["change.diff"])
+        self.assertEqual(review.lines("change.diff"),["+added"])
+        with self.assertRaises(ValueError):
+            review.history(1)
+
+    def test_registered_worktrees(self):
+        project = Project(self.root, {"Assets/Scripts":[".cs"]}, worktree_repo=self.src)
+        for name in ("A","B","unregistered"):
+            tree = self.root/name
+            folder = tree/"Assets/Scripts"
+            folder.mkdir(parents=True)
+            (tree/".git").write_text("gitdir: test")
+            (folder/"one.cs").write_text(name)
+            (folder/"one.txt").write_text("outside")
+            (tree/"other.cs").write_text("outside")
+        def entries(*names):
+            return "".join(f"worktree {self.root/n}\0\0" for n in names).encode()
+        with patch.object(project,"git",return_value=entries("A","B")) as listing:
+            self.assertEqual(project.scope()["worktrees"],["A","B"])
+            self.assertEqual(project.lines("A/Assets/Scripts/one.cs"),["A"])
+            self.assertEqual(project.search("one",worktree="B")["matches"],
+                             [{"path":"B/Assets/Scripts/one.cs"}])
+            for path in ("unregistered/Assets/Scripts/one.cs","A/other.cs",
+                         "A/Assets/Scripts/one.txt","B/../A/Assets/Scripts/one.cs"):
+                with self.assertRaises(ValueError):
+                    project.lines(path)
+            listing.return_value = entries("B")
+            with self.assertRaises(ValueError):
+                project.lines("A/Assets/Scripts/one.cs")
+
     def test_custom_folder(self):
         item=draft(self.src)
         include(item,self.src,".txt")

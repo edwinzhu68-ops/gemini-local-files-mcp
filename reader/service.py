@@ -52,14 +52,14 @@ def build(port, key, settings="local.json", log=None):
         return {name:p.scope() for name,p in scope.get().items()}
 
     @tool
-    def find_files(project: str, keyword: str="", offset: int=0) -> dict:
-        """Find files by literal substring of relative path. Empty keyword lists files. Follow next_offset for more."""
-        return scope.get()[project].active().search(keyword,False,offset)
+    def find_files(project: str, keyword: str="", offset: int=0, worktree: str | None=None) -> dict:
+        """Find files by relative path substring. For worktree groups pass one worktree name from list_projects. Follow next_offset."""
+        return scope.get()[project].active().search(keyword,False,offset,worktree)
 
     @tool
-    def search_text(project: str, keyword: str, offset: int=0) -> dict:
-        """Search source by literal keyword, case-insensitive. Returns paths and one-based lines. Use read_file for context."""
-        return scope.get()[project].active().search(keyword,True,offset)
+    def search_text(project: str, keyword: str, offset: int=0, worktree: str | None=None) -> dict:
+        """Search by literal keyword. For worktree groups pass one worktree name from list_projects. Returns paths and line numbers."""
+        return scope.get()[project].active().search(keyword,True,offset,worktree)
 
     @tool
     def read_file(project: str, path: str, start: int=1, count: int=80) -> dict:

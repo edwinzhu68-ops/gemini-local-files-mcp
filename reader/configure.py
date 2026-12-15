@@ -118,7 +118,8 @@ class Picker:
         if not self.projects.curselection():
             return
         item=self.items[self.key()]
-        self.location.configure(text=item["root"]+"   "+item.get("branch",""))
+        label = "各工作树下的相对目录" if item.get("worktree_repo") else item.get("branch","")
+        self.location.configure(text=item["root"]+"   "+label)
         for path,exts in item["folders"].items():
             self.rows.append(("folders",path))
             self.scope.insert("end",("整个所选项目" if path=="." else path)+"    "+", ".join(exts))

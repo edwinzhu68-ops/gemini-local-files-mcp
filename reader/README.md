@@ -40,6 +40,25 @@
 
 ## 工具与限制
 
+复审多个分支时，可以在 `local.json` 增加这两项，把示例路径换成自己的。保存前确认共享范围。任何持有完整链接的人都能读到范围内现有和以后新增的文件，先检查差异里有没有密钥。
+
+```json
+{
+  "worktrees": {
+    "root": "D:/Branches",
+    "worktree_repo": "D:/Game",
+    "folders": {"Assets/Game/Scripts": [".cs"]}
+  },
+  "review": {
+    "root": "D:/Review",
+    "git_access": false,
+    "folders": {".": [".md", ".diff"]}
+  }
+}
+```
+
+`worktrees` 只包含指定仓库在根目录下一层登记的链接工作树。新建或移除工作树后下次调用生效。先用 `list_projects` 查工作树名，搜索时传 `worktree`，读取时传 `分支目录名/Assets/Game/Scripts/Example.cs`。这两个示例都不开放 Git 历史。用 `review` 读取自己导出的 UTF-8 差异文件，例如 `任务一/change.diff`。
+
 - list_projects 列出项目名、目录、文件类型和可选的分支，不返回磁盘绝对路径。
 - find_files 和 search_text 使用普通字符串匹配，按 20 条分页。read_file 按行读取 UTF-8 文件，一次最多 150 行，单文件上限 4 MB。隐藏目录、目录联接、符号链接和硬链接受限。自动跳过常见缓存目录。
 - git_history 查询当前可读路径相关提交，最多 20 条。git_diff 对比单个当前允许的文件，支持两个提交哈希或 HEAD 和 WORKTREE。只比较文本，不显示文件模式和行尾差异。Git 功能需要选择仓库根目录。

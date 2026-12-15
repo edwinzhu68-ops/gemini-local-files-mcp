@@ -47,14 +47,16 @@ def result(job_id, wait_seconds=0):
     while True:
         info = get(path)
         if info["state"] in ("finished", "error", "uncertain"):
-            return info
+            return classified(info)
         if info.get("pid") and not psutil.pid_exists(info["pid"]):
             final = get(path)
             if final["state"] in ("finished", "error", "uncertain"):
-                return final
+                return classified(final)
             return dict(
                 final, state="uncertain", message="Worker closed. Check Gemini before resending."
             )
+        if info["state"] in ("approval_required", "stalled"):
+            return info
         if end is not None and time.monotonic() >= end:
             return info
         time.sleep(0.5)
@@ -65,14 +67,13 @@ def start(
 ):
     if not prompt.strip() or len(prompt) > 24000 or "\x00" in prompt:
         raise ValueError("Message must contain 1–24000 text characters.")
-    if chat_id:
-        get(file("chat", chat_id))
-    if transport not in ("auto", "chrome"):
+    if transport not in ("auto", "chrome", "headless"):
         raise ValueError("Unknown transport")
     if model not in ("current", "auto", "hydrogen", "neon", "carbon"):
         raise ValueError("Unknown model")
     if effort not in ("current", "low", "medium", "high"):
         raise ValueError("Unknown effort")
+    account = account_for(chat_id, transport)
     job = secrets.token_hex(12)
     path = file("job", job)
     proc = subprocess.Popen(
@@ -83,7 +84,8 @@ def start(
         stderr=subprocess.DEVNULL,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
-    save(path, dict(job_id=job, state="queued", client=client, chat_id=chat_id, pid=proc.pid))
+    save(path, dict(job_id=job, state="queued", client=client, chat_id=chat_id, pid=proc.pid,
+                    account=account))
     with proc.stdin:
         proc.stdin.write(
             json.dumps([prompt, model, effort, transport], ensure_ascii=False).encode()
@@ -107,6 +109,38 @@ def exclusive(name):
 HOME = "https://gemini.google.com/app"
 
 
+def reader_grant(account, project):
+    """Local opt-in only. Never send roots, credentials or the tunnel URL to the page."""
+    try:
+        policy = get(DIR / "reader-consent.json")
+        if not (account in policy["accounts"] if account else policy.get("extension") is True):
+            return None
+        if not project or project not in policy["projects"]:
+            return None
+        pointer = DIR / "reader-path.txt"
+        folder = Path(pointer.read_text(encoding="utf8").strip()) if pointer.exists() else BASE / "reader"
+        cfg = get(folder / "local.json")[project]
+        return dict(project=project, folders=cfg.get("folders", {}), files=cfg.get("files", []),
+                    git=cfg.get("git_access", True) and not cfg.get("worktree_repo"))
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
+def account_for(chat_id, transport):
+    import accounts
+    if chat_id:
+        previous = get(file("chat", chat_id))
+        if previous.get("transport") == "headless":
+            name = previous["account"]
+            accounts.profile(name)
+            return name
+        return ""
+    if transport == "chrome":
+        return ""
+    name = accounts.selected()
+    return name or ("default" if transport == "headless" else "")
+
+
 def connected():
     try:
         live = DIR / "connected.json"
@@ -121,12 +155,61 @@ def valid_url(url):
     return bool(re.fullmatch(r"https://gemini\.google\.com/app/[a-f0-9]{8,64}", url))
 
 
+READER_MISSING = "Gemini 报告无法使用读文件工具，本轮不能当作已读源码的复审。"
+
+
+def classified(info):
+    """Reclassify historical receipts in memory, without rewriting the original evidence."""
+    reply = info.get("answer", "")
+    if info["state"] == "error" and "Gemini 正在请求 ProjectReader 授权" in info.get("message", ""):
+        return dict(info, state="approval_required", monitoring=False)
+    if info["state"] != "finished" or not reply:
+        return info
+    if re.search(r'Let Gemini use .{1,150} from ProjectReader', reply, re.I) and re.search(
+            r'(拒绝|Deny|Reject|Decline)\s+(允许|Allow)( once)?\s*$', reply, re.I):
+        row = dict(info, state="approval_required", monitoring=False,
+                   message="旧任务只取到了授权卡片，原页面已停止收答。请本人核对原会话，不要重发。")
+        row.pop("answer", None)
+        row.pop("possible_refusal", None)
+        return row
+    return dict(info, **answer_fields(reply))
+
+
+def reader_warning(reply):
+    if re.search(
+        r"(?:未挂载|未接入|未连接|没有挂载|无法调用|未提供|没有可用的?|未启用|未加载).{0,32}"
+        r"(?:ProjectReader|本地文件|read_file|读取工具)|工具调用配额为\s*0"
+        r"|ProjectReader.{0,36}(?:不可用|未挂载|无法调用|未启用|未加载)"
+        r"|实际读过的文件清单[：:\s]*无|无\s*read_file\s*接口", reply, re.I
+    ):
+        return READER_MISSING
+    if re.search(r"(?:远端服务|服务端|HTTP).{0,18}503|工具调用次数上限|未能继续读取", reply, re.I):
+        return "Gemini 报告读取受限，请核对实际读过的文件和未覆盖范围。"
+    return ""
+
+
+def answer_fields(reply):
+    warning = reader_warning(reply)
+    fields = dict(answer=reply, possible_refusal=declined(reply))
+    if warning:
+        fields["reader_warning"] = warning
+    if warning or fields["possible_refusal"]:
+        fields["review_blocked"] = True
+    return fields
+
+
 def declined(reply):
+    if re.fullmatch(r"\s*(?:抱歉[，,。 ]*)?(?:由于|受)程序代码的局限[，, ]*我(?:没法|无法|不能)(?:办到|做到)[。！!\s]*", reply):
+        return True
+    if reader_warning(reply) == READER_MISSING:
+        return True
     return any(
         fragment in reply
         for fragment in (
             "我只是一个语言模型",
             "未挂载本地文件系统读取工具",
+            "未挂载 @ProjectReader",
+            "未接入 @ProjectReader",
             "工具调用配额为 0",
             "我只是一个文本 AI",
             "请恕我爱莫能助",
@@ -158,6 +241,21 @@ def work(job):
 
     try:
         with exclusive("web-" + chat_id):
+            name = state.get("account")
+            if name is None:
+                name = account_for(state["chat_id"], transport)
+            match = re.match(r"^@ProjectReader 请只查项目 ([\w-]{1,40})，", prompt)
+            grant = reader_grant(name, match[1]) if match else None
+            if name:
+                import headless
+                url = get(chatpath)["url"] if state["chat_id"] else HOME
+                if state["chat_id"] and not valid_url(url):
+                    raise ValueError("会话地址无效")
+                update(state="opening", transport="headless", account=name)
+                headless.submit(name, job, chat_id, dict(
+                    marker=f"[{state['client']}-{job[:10]}]", prompt=prompt,
+                    url=url, model=model, effort=effort, readerGrant=grant))
+                return
             update(state="opening", transport="chrome")
             if transport not in ("chrome", "auto"):
                 raise ValueError("请使用 Chrome 网页版")
@@ -185,6 +283,7 @@ def work(job):
                     model=model,
                     effort=effort,
                     expires=expires,
+                    readerGrant=grant,
                 ),
             )
             pending = True
@@ -200,10 +299,15 @@ def work(job):
                                          window_id=info.get("windowId"), tab_id=info.get("tabId"))
                         update(state=stage, message=info["message"])
                         return
-                    if stage != state["state"]:
+                    if stage != state["state"] or (stage == "approval_required" and info.get("url") and not state.get("url")):
                         fields = {k: info[k] for k in ("model", "effort", "levels")}
                         fields.update(window_id=info.get("windowId"), tab_id=info.get("tabId"))
-                        if stage in ("waiting", "finished"):
+                        if stage == "approval_required":
+                            fields.update(message=info["message"], monitoring=True)
+                        else:
+                            state.pop("message", None)
+                            state.pop("monitoring", None)
+                        if stage in ("waiting", "finished") or (stage == "approval_required" and info.get("url")):
                             link = info["url"]
                             if not valid_url(link) or (url != HOME and url != link):
                                 raise ValueError("返回会话地址不符")
@@ -211,9 +315,7 @@ def work(job):
                             save(chatpath, dict(url=link, transport="chrome"))
                             fields.update(chat_id=chat_id, url=link)
                         if stage == "finished":
-                            fields.update(
-                                answer=info["answer"], possible_refusal=declined(info["answer"])
-                            )
+                            fields.update(answer_fields(info["answer"]))
                         update(state=stage, **fields)
                         if stage == "finished":
                             return

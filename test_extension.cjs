@@ -8,6 +8,94 @@ const url = home + "/abcdef123456";
 const marker = "[Local-demo]";
 const source = name => fs.readFileSync(__dirname + "/extension/" + name + ".js", "utf8");
 
+test("only a matching native ProjectReader card gets one click", async () => {
+  const policy = {project:"demo", folders:{"Data":[".json"]}, files:["Version.txt"], git:true};
+  const local = {location:new URL(url)};
+  vm.runInNewContext(source("page").replace("let observer = null;",
+    "let observer = null; globalThis.permitted=permitted; globalThis.approve=approve; grant=globalThis.policy; grantedMarker='tag';"),
+    Object.assign(local,{policy}));
+  const text = (tool,args) => 'ProjectReader\nLet Gemini use "'+tool+'" from ProjectReader\nTool: '+tool+'\n'+args+'\n拒绝\n允许';
+  const project = "project: demo";
+  for (const [name,args] of [["list projects",""],["find files",project],["search text",project+"\nkeyword: Sample"],
+    ["read file",project+"\npath: Data/x.json"],["git history",project],
+    ["git diff",project+"\npath: Version.txt"]]) assert.ok(local.permitted(text(name,args),policy), name);
+  for (const [name,args] of [["write file",project],["search text","project: other"],
+    ["read file",project+"\npath: Data/x.txt"],["find files",project+"\nproject: other"],
+    ["read file",project+"\npath: Data/../private.json"],["git diff",project+"\ncmd: execute"]])
+    assert.equal(local.permitted(text(name,args),policy),false);
+  let clicked=0;
+  const visible = {getClientRects:()=>[1],closest:()=>null};
+  const card = {...visible,innerText:text("find files",project),querySelectorAll:()=>[
+    {...visible,getAttribute:()=>"拒绝",click:()=>assert.fail()},
+    {...visible,getAttribute:()=>"允许",click:()=>clicked++}]};
+  const response={querySelectorAll:()=>[card]};
+  assert.equal(local.approve(response,{marker:"other"}),false);
+  assert.equal(local.approve({querySelectorAll:()=>[card,card]},{marker:"tag"}),false);
+  assert.equal(local.approve(response,{marker:"tag"}),true);
+  local.approve(response,{marker:"tag"});
+  assert.equal(clicked,1);
+});
+
+test("only a native consent decision can extend a marked chat", async () => {
+  const ctx = {location:new URL(url)};
+  vm.runInNewContext(source("page").replace("let observer = null;",
+    "let observer = null; globalThis.belongs=belongs;"),ctx);
+  const decision = {innerText:"你说 允许\n\n允许"};
+  const card = {innerText:'ProjectReader\nLet Gemini use "read file" from ProjectReader',
+    querySelectorAll:()=>[{disabled:true},{disabled:true}]};
+  const first = {querySelector:()=>({innerText:marker}),querySelectorAll:()=>[card]};
+  const second = {querySelector:()=>decision,querySelectorAll:()=>[]};
+  assert.ok(ctx.belongs([first,second],marker));
+  const hidden = {querySelector:()=>({innerText:"", textContent:marker}),
+    querySelectorAll:()=>[{...card,innerText:"",textContent:'ProjectReaderLet Gemini use "read file" from ProjectReader'}]};
+  const allowed = {querySelector:()=>decision,querySelectorAll:()=>[card]};
+  assert.ok(ctx.belongs([hidden,allowed,allowed,allowed,second],marker));
+  assert.equal(ctx.belongs([hidden,allowed,allowed,allowed,second],"unrelated"),false);
+  assert.equal(ctx.belongs([first,second],"wrong"),false);
+  decision.innerText="next question";
+  assert.equal(ctx.belongs([first,second],marker),false);
+  decision.innerText="允许";
+  first.querySelectorAll=()=>[];
+  assert.equal(ctx.belongs([first,second],marker),false);
+});
+
+test("permission card never counts as an answer even with Copy available", async () => {
+  let text = 'ProjectReader\nLet Gemini use "find files" from ProjectReader\nTool: find files\n拒绝\n允许';
+  const response = {get innerText() {return text;}, querySelectorAll: sel =>
+    sel === "message-content" ? [{innerText:text}] : []};
+  const turn = {getClientRects: () => [1],
+    querySelector: sel => sel.startsWith("user-query") ? {innerText: marker} : response,
+    querySelectorAll: sel => sel === "button" ? [{getAttribute: () => "Copy response"}] : []};
+  const ctx = {location:new URL(url), document:{
+    querySelectorAll: sel => sel === ".conversation-container" ? [turn] : []}};
+  vm.runInNewContext(source("page"), ctx);
+  const read = () => ctx.geminiChat("read", {marker,url,approvalAware:true});
+  assert.equal((await read()).phase, "approval_required");
+  assert.equal((await read()).answer, undefined);
+  assert.match((await ctx.geminiChat("read", {marker,url})).failure, /授权/);
+  text = "actual answer";
+  assert.equal((await read()).answer, undefined);
+  assert.equal((await read()).answer, "actual answer");
+});
+
+test("read-only snapshot requires the original turn and never uses the editor", async () => {
+  const turn = {
+    getClientRects: () => [1],
+    querySelector: sel => sel.startsWith("user-query") ? {innerText: marker} :
+      {querySelectorAll: () => [{innerText: "verified"}]},
+    querySelectorAll: sel => sel === "button" ? [{getAttribute: () => "Copy response"}] : []
+  };
+  const ctx = {location: new URL(url), document: {
+    querySelectorAll: sel => sel === ".conversation-container" ? [turn] : []}};
+  vm.runInNewContext(source("page"), ctx);
+  const job = {observeOnly:true, url, marker, prompt:"", model:"carbon"};
+  assert.equal((await ctx.geminiChat("prepare", job)).model, "carbon");
+  assert.equal((await ctx.geminiChat("send", job)).ok, true);
+  assert.equal((await ctx.geminiChat("read", {url,marker})).answer, undefined);
+  assert.equal((await ctx.geminiChat("read", {url,marker})).answer, "verified");
+  assert.ok((await ctx.geminiChat("read", {url,marker:"other"})).error);
+});
+
 test("an explicit retry ends this turn, but active generation and older turns do not", async () => {
   let generating = true;
   let question = marker;
@@ -34,7 +122,8 @@ test("an explicit retry ends this turn, but active generation and older turns do
   assert.match((await read()).failure, /重试/);
 });
 
-test("a reply arriving an hour later is captured once without resending", async () => {
+for (const missing of [false, true]) test("late reply without resending, lost tab=" + missing, async () => {
+  let resumes = 0;
   let run, now = 0, sends = 0, reads = 0;
   const events = [], closed = [];
   const tab = {windowId: 2, id: 4, status: "complete", url: home, active: true};
@@ -45,12 +134,21 @@ test("a reply arriving an hour later is captured once without resending", async 
     runtime: {onStartup: listener, onInstalled: listener, connectNative: () => channel},
     action: {setBadgeText() {}, onClicked: listener},
     storage: {session: {get: async () => ({}), set: async () => {}}},
-    windows: {create: async () => ({id: 2, tabs: [tab]})},
+    windows: {create: async () => {
+      if (reads) tab.id = 7;
+      return {id: 2, tabs: [tab]};
+    }},
     tabs: {get: async () => tab, remove: async id => closed.push(id)},
     scripting: {executeScript: async ({args}) => {
       if (!args) return [];
       if (args[0] === "send") sends++;
+      if (args[0] === "resume") {
+        resumes++;
+        assert.equal(args[1].marker, marker);
+        assert.equal(args[1].url, url);
+      }
       if (args[0] === "read") {
+        if (missing && reads === 1 && !resumes) throw Error("No tab with id: 4");
         tab.url = url;
         now += 3600000;
         return [{result: ++reads === 1 ? {url} : {url, answer: "complete"}}];
@@ -63,10 +161,11 @@ test("a reply arriving an hour later is captured once without resending", async 
   });
   await run({job_id: "example", url: home, marker});
   assert.equal(sends, 1);
+  assert.equal(resumes, missing ? 1 : 0);
   assert.deepEqual(events, ["sending", "waiting", "finished"]);
   assert.deepEqual(closed, []);
   await run({action: "stored", job_id: "other", close: true});
   assert.deepEqual(closed, []);
   await run({action: "stored", job_id: "example", close: true});
-  assert.deepEqual(closed, [4]);
+  assert.deepEqual(closed, [missing ? 7 : 4]);
 });

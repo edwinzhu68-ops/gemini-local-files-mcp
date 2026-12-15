@@ -101,7 +101,7 @@ async function run(channel, job) {
   };
   try {
     if (port !== channel) throw Error("连接已关闭，未发送");
-    const tab = await openTab(job);
+    let tab = await openTab(job);
     const target = {tabId: tab.id};
     const call = async (op, args) => {
       const [frame] = await chrome.scripting.executeScript({
@@ -111,29 +111,57 @@ async function run(channel, job) {
       if (frame.result.error) throw Error(frame.result.error);
       return frame.result;
     };
-    const limit = Date.now() + 65000;
-    while (true) {
-      const current = await chrome.tabs.get(tab.id);
-      if (current.status === "complete" && current.url?.startsWith(home)) break;
-      if (Date.now() > limit) throw Error("请在 Chrome 登录 Gemini 并检查网络");
-      await sleep(500);
-    }
-    await chrome.scripting.executeScript({target, files: ["page.js"]});
+    const attach = async () => {
+      const limit = Date.now() + 65000;
+      while (true) {
+        const current = await chrome.tabs.get(tab.id);
+        if (current.status === "complete" && current.url?.startsWith(home)) break;
+        if (Date.now() > limit) throw Error("请在 Chrome 登录 Gemini 并检查网络");
+        await sleep(500);
+      }
+      await chrome.scripting.executeScript({target, files: ["page.js"]});
+    };
+    await attach();
     const selection = await call("prepare", job);
     post("sending", {...selection, windowId: tab.windowId, tabId: tab.id});
     attempted = true;
     await call("send", job);
     taskTab = tab.id;
     waiting.set(tab.id, tab.windowId);
-    let url;
+    let url, restored = false, approval = false;
     // Keep this tab selected until Gemini acknowledges the message. A slow
     // first response must not keep unrelated chats queued indefinitely.
     setTimeout(release, 15000);
     while (port === channel) {
       await sleep(1200);
-      const result = await call("read", {marker: job.marker, url: url || job.url, bound: !!url});
+      let result;
+      try {
+        result = await call("read", {marker: job.marker, url: url || job.url, bound: !!url, approvalAware: true});
+      } catch (error) {
+        if (restored || !url || !/no tab with id/i.test(error.message)) throw error;
+        restored = true;
+        waiting.delete(taskTab);
+        tab = await openTab({url});
+        target.tabId = taskTab = tab.id;
+        await attach();
+        await call("resume", {marker: job.marker, url});
+        waiting.set(tab.id, tab.windowId);
+        continue;
+      }
+      if (result.phase === "approval_required") {
+        if (!approval || (!url && result.url)) {
+          url = result.url || url;
+          post("approval_required", {...selection, url, message: result.message,
+            windowId: tab.windowId, tabId: tab.id});
+          approval = true;
+          release();
+        }
+        continue;
+      }
+      if (!result.url && result.failure) throw Error(result.failure);
       if (!result.url) continue;
-      if (!url) {
+      if (!url || approval) {
+        approval = false;
         url = result.url;
         post("waiting", {...selection, url, windowId: tab.windowId, tabId: tab.id});
         release();

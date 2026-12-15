@@ -8,8 +8,9 @@ import stat
 import subprocess
 
 LIMIT = 4_000_000
+SKIP_DIRS = {"node_modules","library","temp","obj","__pycache__"}
 SUFFIXES = {".cs", ".gd", ".lua", ".ts", ".js", ".py", ".cpp", ".h",
-            ".txt", ".md", ".json", ".csv", ".shader", ".hlsl", ".gdshader"}
+            ".txt", ".md", ".diff", ".json", ".csv", ".shader", ".hlsl", ".gdshader"}
 
 
 def relative(name):
@@ -47,12 +48,21 @@ def excerpt(rows, start, count, budget=14000):
 
 
 class Project:
-    def __init__(self, root, folders=None, files=None, branch=None):
+    def __init__(self, root, folders=None, files=None, branch=None, worktree_repo=None, git_access=True):
         path = Path(root)
         if not path.is_absolute() or path.drive.startswith("\\\\"):
             raise ValueError("Use an absolute local directory")
         self.root = path.resolve(strict=True)
         self.branch = branch
+        self.repo = None
+        self.git_access = git_access
+        if worktree_repo is not None:
+            repo = Path(worktree_repo)
+            if (not repo.is_absolute() or repo.drive.startswith("\\\\") or not repo.is_dir()
+                    or branch or files):
+                raise ValueError("Use a local worktree repository and folder rules only")
+            self.repo = repo.resolve(strict=True)
+            self.git_access = False
         if not self.root.is_dir() or self.root.parent == self.root:
             raise ValueError("Expected a project folder")
         self.folders = {}
@@ -60,7 +70,9 @@ class Project:
         for name, extensions in (folders or {}).items():
             if not extensions or not set(extensions) <= SUFFIXES:
                 raise ValueError("Invalid extensions")
-            if not self.folder(name).is_dir():
+            if self.repo:
+                relative(name)
+            elif not self.folder(name).is_dir():
                 raise ValueError("Missing folder")
             self.folders[name] = set(extensions)
         for name in files or []:
@@ -87,15 +99,50 @@ class Project:
         return p
 
     def scope(self):
-        return {"branch": self.branch, "folders": {k: sorted(v) for k,v in self.folders.items()},
-                "files": sorted(self.files)}
+        info = {"branch": self.branch, "folders": {k: sorted(v) for k,v in self.folders.items()},
+                "files": sorted(self.files), "git_access": self.git_access}
+        if self.repo:
+            info["worktrees"] = list(self.trees())
+            info["path_format"] = "<worktree>/<folder>/<file>"
+        return info
 
-    def names(self):
+    def trees(self):
+        entries = self.git("worktree", "list", "--porcelain", "-z", cwd=self.repo)
+        for entry in entries.decode("utf8").split("\0"):
+            if not entry.startswith("worktree "):
+                continue
+            tree = Path(entry[9:])
+            if tree.parent != self.root or not tree.is_dir():
+                continue
+            try:
+                self.checked(tree.name)
+                marker = tree / ".git"
+                if marker.is_file() and not linked(marker):
+                    yield tree.name
+            except (OSError, ValueError):
+                continue
+
+    def allowed_folders(self, tree=None):
+        if not self.repo:
+            yield from self.folders.items()
+            return
+        for name in self.trees():
+            if tree is not None and name != tree:
+                continue
+            for folder, exts in self.folders.items():
+                prefix = name + "/" + folder
+                try:
+                    if self.checked(prefix).is_dir():
+                        yield prefix, exts
+                except (OSError, ValueError):
+                    continue
+
+    def names(self, tree=None):
         found = set(self.files)
-        for folder, exts in self.folders.items():
+        for folder, exts in self.allowed_folders(tree):
             for base, dirs, files in os.walk(self.folder(folder)):
                 dirs[:] = [d for d in dirs if not d.startswith(".") and
-                           d.lower() not in {"node_modules","library","temp","obj","__pycache__"}
+                           d.lower() not in SKIP_DIRS
                            and not linked(Path(base,d))]
                 for f in files:
                     if not f.startswith(".") and Path(f).suffix.lower() in exts:
@@ -106,7 +153,25 @@ class Project:
 
     def path(self, name):
         # Match the actual spelling, never a Windows short name or a pathspec.
-        if relative(name) not in self.names():
+        relative(name)
+        if self.repo:
+            for folder, exts in self.allowed_folders(name.split("/")[0]):
+                if not name.startswith(folder + "/") or Path(name).suffix.lower() not in exts:
+                    continue
+                parts = name[len(folder)+1:].split("/")
+                if any(part.lower() in SKIP_DIRS for part in parts[:-1]):
+                    continue
+                parent = self.checked(folder)
+                for part in parts:
+                    if part not in os.listdir(parent):
+                        raise ValueError("File outside configured scope")
+                    parent = parent / part
+                    if linked(parent):
+                        raise ValueError("Links are not allowed")
+                if parent.is_file() and parent.lstat().st_nlink == 1:
+                    return self.checked(name)
+            raise ValueError("File outside configured scope")
+        if name not in self.names():
             raise ValueError("File outside configured scope")
         return self.checked(name)
 
@@ -119,12 +184,16 @@ class Project:
             data = stream.read(LIMIT+1)
         return decode(data)
 
-    def search(self, term, content=False, offset=0):
+    def search(self, term, content=False, offset=0, worktree=None):
+        if self.repo and worktree is None:
+            raise ValueError("Select a worktree from list_projects")
+        if worktree is not None and (not self.repo or "/" in relative(worktree)):
+            raise ValueError("Invalid worktree")
         term = term.strip().casefold()
         if (not term and content) or len(term)>128 or not 0<=offset<=100000:
             raise ValueError("Invalid search")
         hits, skipped, seen = [], 0, 0
-        for name in self.names():
+        for name in self.names(worktree):
             if not content:
                 rows = [name]
             else:
@@ -147,12 +216,12 @@ class Project:
                 hits.append(hit)
         return {"matches": hits,"next_offset": None,"skipped": skipped}
 
-    def git(self, *args, data=b""):
+    def git(self, *args, data=b"", cwd=None):
         env = {k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
         env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",GIT_NO_LAZY_FETCH="1")
         result = subprocess.run(
             ["git","--no-pager","--literal-pathspecs","-c","core.fsmonitor=false",
-             "-c","core.quotePath=false","-C",str(self.root),*args],
+             "-c","core.quotePath=false","-C",str(cwd or self.root),*args],
             input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
             env=env,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
         if result.returncode:
@@ -160,6 +229,8 @@ class Project:
         return result.stdout
 
     def git_root(self):
+        if not self.git_access:
+            raise ValueError("Git history disabled")
         if self.git("rev-parse","--show-prefix").strip():
             raise ValueError("Configure the repository root")
 

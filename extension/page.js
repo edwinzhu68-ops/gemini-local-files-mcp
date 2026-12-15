@@ -48,7 +48,11 @@
   async function prepare(job) {
     await until(() => field() && picker(), "请检查 Gemini 登录和模型菜单", 45000);
     check(job);
-    if (!empty(field())) throw Error("已有草稿，未发送");
+    // Gemini can briefly restore a draft from another tab before loading this chat.
+    if (!empty(field())) {
+      await until(() => empty(field()), "已有草稿，已保留原文，本轮未发送", 3500);
+      check(job);
+    }
     const wanted = job.model === "current" ? model(picker()) : job.model;
     if (!wanted) throw Error("无法识别当前模型");
     if (model(picker()) !== wanted) {
@@ -87,18 +91,103 @@
     return {model: wanted, effort: actual || null, levels: options.map(level)};
   }
   const norm = s => s.replace(/\ufeff([^\ufeff\n]+)\ufeff/g, "@$1").replace(/\s+/g, " ").trim();
+  // Consent is tied to one bridge turn and one configured ProjectReader project.
+  let grant, grantedMarker;
+  const approved = new WeakMap();
+  const tools = new Map([
+    ["list_projects", []], ["find_files", ["project","keyword","offset","worktree"]],
+    ["search_text", ["project","keyword","offset","worktree"]],
+    ["read_file", ["project","path","start","count"]],
+    ["git_history", ["project","path","count"]],
+    ["git_diff", ["project","path","base","target","start"]]
+  ]);
+  function permitted(text, policy) {
+    const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (lines.shift() !== "ProjectReader") return false;
+    const title = lines.shift()?.match(/^Let Gemini use "([a-z_ ]+)" from ProjectReader$/i);
+    if (!title || lines.shift() !== "Tool: " + title[1]) return false;
+    const name = title[1].toLowerCase().replaceAll(" ", "_");
+    if (!tools.has(name) || (name.startsWith("git_") && !policy.git)) return false;
+    if (!/^(允许|Allow|Allow once|允许一次)$/i.test(lines.pop()) ||
+        !/^(拒绝|Deny|Reject|Decline)$/i.test(lines.pop())) return false;
+    const args = Object.create(null);
+    for (const line of lines) {
+      const match = line.match(/^([a-z_]+):\s*(.*)$/);
+      if (!match || !tools.get(name).includes(match[1]) || match[1] in args) return false;
+      args[match[1]] = match[2];
+    }
+    if (name === "list_projects") return true;
+    if (args.project !== policy.project) return false;
+    if (!args.path) return name !== "read_file" && name !== "git_diff";
+    const p = args.path;
+    if (/[\\:*?"<>|]/.test(p) || p.split("/").some(part => !part || part.startsWith(".") || /[. ]$/.test(part))) return false;
+    return policy.files.includes(p) || Object.entries(policy.folders).some(([folder, exts]) =>
+      (folder === "." || p.startsWith(folder + "/")) && exts.some(ext => p.toLowerCase().endsWith(ext)));
+  }
+  function approve(response, job) {
+    if (!grant || job.marker !== grantedMarker || !response || location.origin !== "https://gemini.google.com") return false;
+    const cards = [...response.querySelectorAll("response-element.no-md > action-card > .container > remy-confirmation-card-v2")]
+      .filter(c => c.getClientRects().length && !c.closest("pre,code,user-query"));
+    if (cards.length !== 1 || !permitted(cards[0].innerText, grant)) return false;
+    const card = cards[0];
+    const buttons = [...card.querySelectorAll(".button-group button")].filter(b => b.getClientRects().length && enabled(b));
+    const allow = buttons.filter(b => /^(允许|Allow|Allow once|允许一次)$/i.test(label(b)));
+    if (buttons.length !== 2 || allow.length !== 1 || !buttons.some(b => /^(拒绝|Deny|Reject|Decline)$/i.test(label(b)))) return false;
+    const previous = approved.get(card);
+    if (previous?.text === card.innerText) return Date.now() - previous.at < 5000;
+    approved.set(card, {text: card.innerText, at: Date.now()});
+    allow[0].click();
+    return true;
+  }
+  // Gemini renders a consent decision as a separate user turn. Walk back
+  // only across native, completed ProjectReader cards, never arbitrary turns.
+  function belongs(turns, marker) {
+    for (let i=turns.length-1; i>=0; --i) {
+      const query = turns[i].querySelector("user-query,.query-text");
+      // Gemini virtualizes older turns after several approval cards.
+      const q = query?.innerText || query?.textContent || "";
+      if (q.includes(marker)) return true;
+      if (!i || !/^(?:(?:你说|You said)\s*)?(允许|拒绝|Allow|Deny)(?:\s+\1)?$/i.test(q.trim())) return false;
+      const cards = turns[i-1].querySelectorAll("model-response remy-confirmation-card-v2");
+      if (cards.length !== 1 || !/^ProjectReader(?:\s|Let Gemini use)/.test((cards[0].innerText || cards[0].textContent || "").trim())) return false;
+      const buttons = [...cards[0].querySelectorAll(".button-group button")];
+      if (buttons.length !== 2 || buttons.some(enabled)) return false;
+    }
+    return false;
+  }
   let stable = "";
   function read(job) {
     const link = url();
-    if (link === home && job.url === home) return {};
-    if (!/^https:\/\/gemini\.google\.com\/app\/[a-f0-9]{8,64}$/.test(link) ||
-        (job.url !== home && link !== job.url)) throw Error("对话已切换，请核对原会话");
+    const opening = link === home && job.url === home;
+    if (!opening && (!/^https:\/\/gemini\.google\.com\/app\/[a-f0-9]{8,64}$/.test(link) ||
+        (job.url !== home && link !== job.url))) throw Error("对话已切换，请核对原会话");
     const turn = all(".conversation-container").at(-1);
     const query = turn?.querySelector("user-query,.query-text");
-    if (!query?.innerText.includes(job.marker)) {
+    if (!belongs(all(".conversation-container"), job.marker)) {
       if (job.bound && query?.innerText && !stop())
         throw Error("当前页面的最新消息不属于这个任务，请核对原会话。");
-      return {};
+      return {phase: "awaiting_marker", hidden: document.hidden};
+    }
+    // A tool consent card can be inside message-content and even have a Copy button.
+    // Never click either choice. Ignore permission examples inside the user's prompt.
+    const response = turn.querySelector("model-response,.model-response-text");
+    const consent = el => {
+      const text = el?.innerText || "";
+      if (!/ProjectReader/i.test(text)) return false;
+      const buttons = [...el.querySelectorAll('button,[role="button"]')].filter(b =>
+        b.getClientRects().length && enabled(b) && !b.closest("user-query,.query-text,pre,code"));
+      return buttons.some(b => /^(允许|允许一次|Allow|Allow once)$/i.test(label(b))) &&
+        buttons.some(b => /^(拒绝|Deny|Reject|Decline)$/i.test(label(b)));
+    };
+    const card = text => /(?:Let Gemini use .{1,150} from ProjectReader|允许 Gemini 使用.{0,150}ProjectReader)/i.test(text)
+      && /(?:拒绝|Deny|Reject|Decline)\s+(?:允许|Allow)(?: once)?\s*$/i.test(text);
+    if (consent(response) || all('[role="dialog"],[role="alertdialog"]').some(consent) ||
+        card(response?.innerText || "")) {
+      stable = "";
+      if (approve(response, job)) return {url: opening ? null : link, phase: "reader_approved"};
+      const message = "Gemini 正在请求 ProjectReader 授权。请本人到原会话核对并选择允许或拒绝，不要重发。";
+      return {url: opening ? null : link, phase: "approval_required", message,
+              failure: job.approvalAware ? undefined : message};
     }
     // Gemini may end the turn with a retry panel instead of an answer.
     // Ignore retry labels in the user's question and in generated examples.
@@ -107,23 +196,62 @@
       !e.closest("user-query,.query-text,message-content,.markdown") &&
       /^(重试|再试一次|retry|try again)$/i.test(label(e)));
     if (retry && !stop()) {
-      return {failure: "Gemini 网页显示错误并提供重试。本轮没有完整回答，请核对原标签页。", url: link};
+      return {failure: "Gemini 网页显示错误并提供重试。本轮没有完整回答，请核对原标签页。", url: opening ? null : link};
     }
-    const response = turn.querySelector("model-response,.model-response-text");
     const answer = [...(response?.querySelectorAll("message-content") || [])]
       .map(e => e.innerText.trim()).filter(Boolean).join("\n") ||
       response?.querySelector(".markdown")?.innerText.trim();
     const done = [...turn.querySelectorAll("button")].some(e => /^(复制|copy)(回答|回复| response)?$/i.test(label(e)));
-    if (stop() || !done || !answer) {
+    const busy = !!stop();
+    if (opening || busy || !done || !answer) {
       stable = "";
-      return {url: link};
+      return {url: opening ? null : link, phase: busy ? "generating" :
+        opening ? "awaiting_url" : answer ? "awaiting_completion" : "awaiting_answer",
+        hidden: document.hidden, answer_chars: answer?.length || 0,
+        activity: response?.textContent?.length || 0};
     }
     if (stable === answer) return {url: link, answer};
     stable = answer;
     return {url: link};
   }
+  let observer = null;
   globalThis.geminiChat = async (op, job) => {
     try {
+      if (op === "prepare") {
+        grant = !job.observeOnly || job.continueApproval ? job.readerGrant : null;
+        grantedMarker = job.marker;
+      }
+      // Read-only snapshot for an already submitted, bound turn. Older workers
+      // call prepare/send/read in order, so guard both mutating operations.
+      if (job.observeOnly || observer) {
+        if (op === "prepare" && job.observeOnly) {
+          if (job.url === home || url() !== job.url || !job.marker || job.prompt)
+            throw Error("只读核对需要原会话和消息标记");
+          observer = {url: job.url, marker: job.marker};
+          try {
+            await until(() => url() === job.url && belongs(all(".conversation-container"), job.marker),
+              "未找到本轮标记", 20000);
+          } catch {
+            const turns = all(".conversation-container");
+            const matched = turns.some(t => t.querySelector("user-query,.query-text")
+              ?.textContent.includes(job.marker));
+            throw Error("未找到本轮标记，未重发。原网址=" + (url() === job.url) +
+              "，可见轮数=" + turns.length + "，正文含标记=" +
+              document.body.innerText.includes(job.marker) + "，对话含标记=" + matched +
+              "，编辑器=" + !!field() + "，生成中=" + !!stop());
+          }
+          return {model: job.model, effort: job.effort, levels: []};
+        }
+        if (!observer || observer.marker !== job.marker || observer.url !== job.url)
+          throw Error("只读核对标记不符");
+        if (op === "send") return {ok: true};
+        if (op === "read") {
+          const result = read({...observer, bound: true});
+          if (grant || result.failure || result.answer || stable) return result;
+          return {url: observer.url, failure: stop() ? "原会话仍在生成" : "原会话暂时没有可确认的完整回答"};
+        }
+        throw Error("只读核对不支持此操作");
+      }
       if (op === "prepare") return await prepare(job);
       if (op === "send") {
         check(job);
@@ -132,12 +260,17 @@
         submit().click();
         return {ok: true};
       }
+      if (op === "resume") {
+        await until(() => url() === job.url && belongs(all(".conversation-container"), job.marker),
+          "原会话没有找到本轮标记，请核对网页，不要重发", 30000);
+        return {ok: true};
+      }
       if (op === "read") return read(job);
       if (op === "clean") {
         const turn = all(".conversation-container").at(-1);
         const query = turn?.querySelector("user-query,.query-text");
         return {ok: url() === job.url && empty(field()) && !stop() &&
-          !!query?.innerText.includes(job.marker)};
+          belongs(all(".conversation-container"), job.marker)};
       }
     } catch (e) {
       return {error: e.message};

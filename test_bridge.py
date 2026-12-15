@@ -45,11 +45,57 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.bridge.project_prompt("check", "other")
             self.assertEqual(self.bridge.project_prompt("hello", ""), "hello")
 
+    async def test_batch_transport_and_override(self):
+        q = self.bridge.Question
+        def submit(client, prompt, chat, model, effort, seconds, transport):
+            return dict(job_id=prompt, state="queued", transport=transport)
+        with patch.object(jobs, "start", submit):
+            batch = await self.bridge.gemini_parallel(self.ctx, [
+                q(prompt="one"), q(prompt="two",transport="headless")
+            ], wait_seconds=0, transport="chrome")
+        self.assertEqual([r["transport"] for r in batch["results"]], ["chrome","headless"])
+
+    async def test_reader_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)):
+            root = Path(tmp)
+            (root / "reader-path.txt").write_text(str(root), encoding="utf8")
+            jobs.save(root / "local.json", {"demo":{"root":"private","folders":{"Src":[".cs"]}}})
+            self.assertIsNone(jobs.reader_grant("work","demo"))
+            jobs.save(root / "reader-consent.json", {"accounts":["work"],"projects":["demo"],"extension":False})
+            self.assertIsNone(jobs.reader_grant("home","demo"))
+            self.assertIsNone(jobs.reader_grant("","demo"))
+            self.assertIsNone(jobs.reader_grant("work","other"))
+            grant = jobs.reader_grant("work","demo")
+            self.assertNotIn("private",str(grant))
+            self.assertEqual(grant["folders"],{"Src":[".cs"]})
+            jobs.save(root / "local.json", {})
+            self.assertIsNone(jobs.reader_grant("work","demo"))
+
     async def test_same_chat_rejected_before_submit(self):
         q = self.bridge.Question(prompt="hello", chat_id="a" * 24)
         with patch.object(jobs, "start") as submit, self.assertRaises(ValueError):
             await self.bridge.gemini_parallel(self.ctx, [q, q])
         submit.assert_not_called()
+
+    async def test_approval_does_not_wait_for_other_items(self):
+        bridge = self.bridge
+        replies = [dict(job_id="one",state="approval_required"),dict(job_id="two",state="waiting")]
+        with patch.object(jobs, "start", side_effect=lambda client, prompt, *args: replies[int(prompt)]), \
+                patch.object(jobs, "result") as poll:
+            rows = await bridge.gemini_parallel(self.ctx, [bridge.Question(prompt=str(i)) for i in range(2)])
+        self.assertEqual([r["state"] for r in rows["results"]],["approval_required","waiting"])
+        poll.assert_not_called()
+
+    async def test_legacy_card(self):
+        card = 'ProjectReader\nLet Gemini use "find files" from ProjectReader\nTool: find files\n拒绝\n允许'
+        old = dict(state="finished", answer=card)
+        row = jobs.classified(old)
+        self.assertEqual(row["state"],"approval_required")
+        self.assertNotIn("answer",row)
+        self.assertFalse(row["monitoring"])
+        self.assertEqual(old["answer"],card)
+        for text in ["未挂载 ProjectReader","@ProjectReader 的文件读取与搜索工具不可用","没有挂载 ProjectReader"]:
+            self.assertTrue(jobs.classified(dict(state="finished",answer=text))["possible_refusal"])
 
     async def test_direct_delivery(self):
         row = dict(state="waiting", job_id="test")
@@ -123,6 +169,18 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(manifest["host_permissions"], ["https://gemini.google.com/*"])
 
     def test_refusal(self):
+        self.assertTrue(jobs.answer_fields("当前环境中没有可用的 ProjectReader 工具（无 read_file 接口）")["review_blocked"])
+        row = jobs.classified(dict(state="finished", answer="由于程序代码的局限，我没法办到。"))
+        self.assertTrue(row["possible_refusal"])
+        self.assertTrue(row["review_blocked"])
+        self.assertFalse(jobs.declined("测试字符串为：由于程序代码的局限，我没法办到。"))
+        for reason in ("当前会话未挂载 @ProjectReader", "当前环境未接入 @ProjectReader"):
+            self.assertTrue(jobs.answer_fields(reason)["possible_refusal"])
+            self.assertIn("reader_warning", jobs.answer_fields(reason))
+        partial = jobs.answer_fields("受远端服务 4 次 503 错误及单轮工具调用次数上限影响")
+        self.assertIn("reader_warning", partial)
+        self.assertFalse(partial["possible_refusal"])
+        self.assertNotIn("reader_warning", jobs.answer_fields("第503行"))
         self.assertTrue(jobs.declined("上文分析到这里。我只是一个语言模型。"))
         self.assertFalse(jobs.declined("白鹭 43"))
 
@@ -134,7 +192,7 @@ class BridgeTests(unittest.TestCase):
             from io import BytesIO
 
             with patch.object(sys, "stdin") as stream:
-                stream.buffer = BytesIO(json.dumps(["hello", "carbon", "current", "auto"]).encode())
+                stream.buffer = BytesIO(json.dumps(["hello", "carbon", "current", "chrome"]).encode())
                 jobs.work(token)
             self.assertEqual(jobs.result(token)["state"], "error")
             self.assertFalse(jobs.file("request", token).exists())
