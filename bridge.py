@@ -50,9 +50,8 @@ def project_prompt(prompt, project):
     if not prompt.strip():
         raise ValueError("请提供要检查的问题")
     return (
-        f"@ProjectReader 请只查项目 {project}，请先调用 ProjectReader 读取相关文件，必要时搜索、分段读取。"
-        "如后续调用受限，请保留已返回的内容，区分已读和未读范围。授权不代表读取成功。"
-        "如无法读取请明确说明，勿猜测。审查代码时注明文件路径和行号。任务：" + prompt
+        f"@ProjectReader 请只查项目 {project}，用工具实际读取相关文件，必要时搜索、分段读取。"
+        "读不到的部分在结尾列出。审查代码时注明文件路径和行号。任务：" + prompt
     )
 
 

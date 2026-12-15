@@ -1,6 +1,7 @@
 """Windows-only process supervisor. No shell expansion of project or MCP input."""
 from pathlib import Path
 import json
+import logging
 import msvcrt
 import os
 import re
@@ -52,6 +53,18 @@ def state():
     return json.loads(STATE.read_text(encoding="utf8")) if STATE.exists() else {}
 
 
+def record_overload(record):
+    # Uvicorn rejects excess connections before the MCP app can log a call.
+    # Record only the event, never the request URL or the secret path.
+    if record.msg == "Exceeded concurrency limit.":
+        try:
+            with LOG.open("a", encoding="utf-8") as out:
+                print(time.strftime("%Y-%m-%dT%H:%M:%S"), "connection_limit - 503", file=out)
+        except OSError:
+            pass
+    return record.levelno >= logging.CRITICAL
+
+
 def serve(mode):
     guard = lock()
     if not guard:
@@ -67,8 +80,10 @@ def serve(mode):
         sock.bind(("127.0.0.1",0))
         port = sock.getsockname()[1]
         app = build(port,key,log=LOG).streamable_http_app()
-        server = uvicorn.Server(uvicorn.Config(app,access_log=False,log_level="critical",
-                                               limit_concurrency=8,timeout_graceful_shutdown=5))
+        # Idle keep-alive connections count too. Leave room for concurrent tool discovery.
+        server = uvicorn.Server(uvicorn.Config(app,access_log=False,log_level="warning",
+                                               limit_concurrency=32,timeout_graceful_shutdown=5))
+        logging.getLogger("uvicorn.error").addFilter(record_overload)
         worker = threading.Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
         worker.start()
         while not server.started:

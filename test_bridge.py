@@ -51,6 +51,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status["projects"], ["demo"])
             self.assertNotIn("private", str(status))
             self.assertIn("@ProjectReader", self.bridge.project_prompt("check", "demo"))
+            self.assertIn("读不到的部分在结尾列出。", self.bridge.project_prompt("check", "demo"))
             with self.assertRaises(ValueError):
                 self.bridge.project_prompt("check", "other")
             self.assertEqual(self.bridge.project_prompt("hello", ""), "hello")
