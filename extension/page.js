@@ -45,6 +45,29 @@
     await until(() => choices().some(level), "未找到思考等级");
     return choices().filter(e => enabled(e) && level(e));
   }
+  const needsReader = job => job.prompt.startsWith("@ProjectReader 请只查项目 ");
+  const readerChip = editor => {
+    const chips = editor.querySelectorAll(".inline-chip [data-at-mention-chip][data-mention-tool-name]");
+    return chips.length === 1 && chips[0].innerText.trim() === "ProjectReader";
+  };
+  async function attachReader(editor, job) {
+    document.execCommand("insertText", false, job.marker + " ");
+    document.execCommand("insertText", false, "@");
+    const item = await until(() => {
+      const matches = all('.at-mentions-v2-panel button[role="menuitem"]')
+        .filter(e => enabled(e) && e.innerText.trim() === "ProjectReader");
+      return matches.length === 1 && matches[0];
+    }, "没有找到唯一的 ProjectReader，请检查当前账号的工具连接。未发送。", 10000);
+    check(job);
+    if (field() !== editor || norm(editor.innerText) !== job.marker + " @")
+      throw Error("选择工具时草稿已变，未发送");
+    item.click();
+    await until(() => readerChip(editor), "未能确认 ProjectReader 工具标签，未发送");
+    check(job);
+    if (field() !== editor || !editor.contains(getSelection()?.anchorNode))
+      throw Error("工具选择后输入位置已变，未发送");
+    document.execCommand("insertText", false, job.prompt.slice("@ProjectReader".length));
+  }
   async function prepare(job) {
     await until(() => field() && picker(), "请检查 Gemini 登录和模型菜单", 45000);
     check(job);
@@ -86,9 +109,10 @@
     const sel = getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
-    document.execCommand("insertText", false, text);
+    if (needsReader(job)) await attachReader(editor, job);
+    else document.execCommand("insertText", false, text);
     await until(submit, "请检查 Gemini 草稿和发送按钮");
-    return {model: wanted, effort: actual || null, levels: options.map(level)};
+    return {model: wanted, effort: actual || null, levels: options.map(level), reader_selected: needsReader(job) && readerChip(editor)};
   }
   const norm = s => s.replace(/\ufeff([^\ufeff\n]+)\ufeff/g, "@$1").replace(/\s+/g, " ").trim();
   // Consent is tied to one bridge turn and one configured ProjectReader project.
@@ -255,6 +279,7 @@
       if (op === "prepare") return await prepare(job);
       if (op === "send") {
         check(job);
+        if (needsReader(job) && !readerChip(field())) throw Error("ProjectReader 工具标签已丢失，未发送");
         if (norm(field().innerText) !== norm(job.marker + " " + job.prompt) || !submit())
           throw Error("草稿与待发送内容不符，请检查标签页");
         submit().click();

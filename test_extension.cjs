@@ -8,6 +8,33 @@ const url = home + "/abcdef123456";
 const marker = "[Local-demo]";
 const source = name => fs.readFileSync(__dirname + "/extension/" + name + ".js", "utf8");
 
+test("project messages require a real, unique reader chip through submit", async () => {
+  const job = {marker, url, prompt:"@ProjectReader 请只查项目 demo，读文件"};
+  let clicks = 0, chips = [];
+  const visible = {getClientRects:()=>[1], getAttribute:()=>null};
+  const editor = {...visible, innerText:"", contains:()=>true, querySelectorAll:()=>chips};
+  const submit = {...visible, innerText:"发送", click:()=>clicks++};
+  const option = {...visible, innerText:"ProjectReader", click:()=>{
+    editor.innerText = marker + " \ufeffProjectReader\ufeff ";
+    chips = [{innerText:"ProjectReader"}];
+  }};
+  const ctx = {location:new URL(url), getSelection:()=>({}), document:{
+    execCommand:(_, flag, value)=>{editor.innerText+=value;},
+    querySelectorAll:s=>s.includes("at-mentions") ? [option] :
+      s.includes("ql-editor") ? [editor] : [submit]
+  }};
+  vm.runInNewContext(source("page").replace("let observer = null;",
+    "let observer = null; globalThis.attach=attachReader;"),ctx);
+  await ctx.attach(editor, job);
+  assert.deepEqual((await ctx.geminiChat("send",job)).ok,true);
+  chips.push({innerText:"ProjectReader"});
+  assert.match((await ctx.geminiChat("send",job)).error,/标签/);
+  chips = [];
+  editor.innerText = marker + " " + job.prompt;
+  assert.match((await ctx.geminiChat("send",job)).error,/标签/);
+  assert.equal(clicks,1);
+});
+
 test("only a matching native ProjectReader card gets one click", async () => {
   const policy = {project:"demo", folders:{"Data":[".json"]}, files:["Version.txt"], git:true};
   const local = {location:new URL(url)};

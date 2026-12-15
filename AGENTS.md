@@ -25,6 +25,8 @@ Claude Desktop 普通聊天使用 [README 中的 JSON 配置](README.md#自己�
 
 ## 选择工具
 
+带 `project` 的任务会从网页的 @ 菜单点选 ProjectReader。找不到唯一匹配项或发送前标签消失时，桥会停止发送。回执中的 `reader_selected: true` 只说明网页选中了工具。检查实际回答中的文件、行号和原文才能判断是否读到源码。同一项目并发时，不能把共享日志里的成功记录归给某一道题。
+
 `gemini_status.auto_approve_reader` 列出本机当前通道已授权的只读项目。用明确的 `project` 发题，桥仅对该项目和已识别的 ProjectReader 工具卡应用用户的选择。助手不要自行扩大项目范围或代点其余授权。
 
 遇到 `approval_required`，把原会话网址交给用户本人核对请求和选择允许或拒绝，不自动批准，不要求永久授权，不重发。若 `monitoring=true`，用户操作后用原 `job_id` 取结果。若为 false，旧页面已停止收答，先核对原对话。并行返回时其余任务可能仍在跑，按各自编号收答。检查 `reader_warning`，没有读到文件时不能算复审通过。旧客户端状态若只列 auto/chrome，等调用结束后重连 MCP，实际通道以任务回执为准。
