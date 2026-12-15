@@ -49,6 +49,8 @@ test("only a native consent decision can extend a marked chat", async () => {
   const hidden = {querySelector:()=>({innerText:"", textContent:marker}),
     querySelectorAll:()=>[{...card,innerText:"",textContent:'ProjectReaderLet Gemini use "read file" from ProjectReader'}]};
   const allowed = {querySelector:()=>decision,querySelectorAll:()=>[card]};
+  const folded = {...allowed, querySelector:()=>({innerText:"", textContent:"你说 允许允许"})};
+  assert.ok(ctx.belongs([hidden,folded,allowed,allowed,allowed,second],marker));
   assert.ok(ctx.belongs([hidden,allowed,allowed,allowed,second],marker));
   assert.equal(ctx.belongs([hidden,allowed,allowed,allowed,second],"unrelated"),false);
   assert.equal(ctx.belongs([first,second],"wrong"),false);

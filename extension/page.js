@@ -147,7 +147,7 @@
       // Gemini virtualizes older turns after several approval cards.
       const q = query?.innerText || query?.textContent || "";
       if (q.includes(marker)) return true;
-      if (!i || !/^(?:(?:你说|You said)\s*)?(允许|拒绝|Allow|Deny)(?:\s+\1)?$/i.test(q.trim())) return false;
+      if (!i || !/^(?:(?:你说|You said)\s*)?(允许|拒绝|Allow|Deny)(?:\s*\1)?$/i.test(q.trim())) return false;
       const cards = turns[i-1].querySelectorAll("model-response remy-confirmation-card-v2");
       if (cards.length !== 1 || !/^ProjectReader(?:\s|Let Gemini use)/.test((cards[0].innerText || cards[0].textContent || "").trim())) return false;
       const buttons = [...cards[0].querySelectorAll(".button-group button")];
