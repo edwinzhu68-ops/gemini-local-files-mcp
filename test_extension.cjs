@@ -20,7 +20,8 @@ test("project messages require a real, unique reader chip through submit", async
   }};
   const ctx = {location:new URL(url), getSelection:()=>({}), document:{
     execCommand:(_, flag, value)=>{editor.innerText+=value;},
-    querySelectorAll:s=>s.includes("at-mentions") ? [option] :
+    querySelectorAll:s=>s.includes("at-mentions") ?
+      (editor.innerText.endsWith("@ProjectReader") ? [option] : [{...visible,innerText:"Other"}]) :
       s.includes("ql-editor") ? [editor] : [submit]
   }};
   vm.runInNewContext(source("page").replace("let observer = null;",

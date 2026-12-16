@@ -12,6 +12,16 @@ import recheck
 
 
 class AccountTests(unittest.IsolatedAsyncioTestCase):
+    def test_login_ignores_tabless_helper_only(self):
+        from types import SimpleNamespace as Node
+        tab = Node(ControlType=1)
+        ui = Node(ControlType=Node(TabItemControl=1), ControlFromHandle=lambda h: h,
+                  WalkControl=lambda w, **kw: [(tab, 1)] if w != 10 else [])
+        with patch.object(accounts, "ready", return_value=True):
+            self.assertEqual(accounts.login_window([10, 20], ui), (20, 20))
+            self.assertEqual(accounts.login_window([10, 20, 30], ui), (None, None))
+            self.assertEqual(accounts.login_window([10], ui), (None, None))
+
     def test_recover_only_verified_stopped_turn(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)):
             token, probe, chat = "a"*24, "b"*24, "c"*24

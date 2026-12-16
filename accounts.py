@@ -71,6 +71,19 @@ def ready(window, ui):
     return False
 
 
+def login_window(handles, ui):
+    """Ignore Chrome auxiliary windows without tabs, keep multi-window sessions open."""
+    candidates = []
+    for hwnd in handles:
+        window = ui.ControlFromHandle(hwnd)
+        if window and any(node.ControlType == ui.ControlType.TabItemControl
+                          for node, _ in ui.WalkControl(window, includeTop=False)):
+            candidates.append((hwnd, window))
+    if len(candidates) == 1 and ready(candidates[0][1], ui):
+        return candidates[0]
+    return None, None
+
+
 def wait_login(proc):
     import uiautomation as ui
     import win32gui
@@ -95,14 +108,14 @@ def wait_login(proc):
 
             try:
                 win32gui.EnumWindows(collect, None)
-                window = ui.ControlFromHandle(windows[0]) if len(windows) == 1 else None
-                if not window or not ready(window, ui):
+                hwnd, window = login_window(windows, ui)
+                if not window:
                     previous = None
                     continue
-                if previous == windows[0] and window.ProcessId == proc.pid and proc.poll() is None:
-                    win32gui.PostMessage(windows[0], 0x0010, 0, 0)  # WM_CLOSE
+                if previous == hwnd and window.ProcessId == proc.pid and proc.poll() is None:
+                    win32gui.PostMessage(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                     return
-                previous = windows[0]
+                previous = hwnd
             except Exception:
                 # Chrome may rebuild its accessibility tree while navigating.
                 previous = None

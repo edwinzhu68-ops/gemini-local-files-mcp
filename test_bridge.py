@@ -259,6 +259,16 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(jobs.result(final["first_job_id"])["answer"],"未挂载 ProjectReader")
                 self.assertEqual(bool(final.get("review_blocked")),second.startswith("未挂载"))
 
+    def test_tunnel_failures_block_reviews_without_a_followup(self):
+        for message in ("未挂载 ProjectReader，后端 HTTP 530", "Server error '530 Unknown Status'",
+                        "Cloudflare Tunnel 源站不可达", "实际成功读取的文件数为 0 个"):
+            row = jobs.classified(dict(state="finished", reader_selected=True,
+                                       answer=message+" https://demo.trycloudflare.com/private/mcp"))
+            self.assertTrue(row["review_blocked"])
+            self.assertFalse(jobs.needs_reader_followup(row))
+            self.assertNotIn("private", row["answer"])
+        self.assertNotIn("review_blocked",jobs.answer_fields("查看源文件第 530 行"))
+
     def test_reader_followup_excludes_unrelated_failures(self):
         row = dict(state="finished",reader_selected=True,**jobs.answer_fields("未挂载 ProjectReader"))
         for change in [dict(reader_selected=False),dict(review_blocked=False),dict(state="uncertain"),

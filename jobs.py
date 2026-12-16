@@ -169,6 +169,7 @@ def valid_url(url):
 
 
 READER_MISSING = "Gemini 报告无法使用读文件工具，本轮不能当作已读源码的复审。"
+READER_OFFLINE = "Gemini 报告读文件服务连接失败。请先检查 ProjectReader 和 HTTPS 隧道，本轮不可用。"
 
 
 def classified(info):
@@ -193,6 +194,9 @@ def classified(info):
 
 
 def reader_warning(reply):
+    if re.search(r"(?:HTTP(?:/\d(?:\.\d)?)?\s*[:：]?\s*530\b|530 Unknown Status|"
+                 r"Cloudflare Tunnel.{0,16}源站不可达)", reply, re.I):
+        return READER_OFFLINE
     if re.search(
         r"(?:未挂载|未接入|未连接|没有挂载|无法调用|未提供|没有可用的?|未启用|未加载).{0,32}"
         r"(?:ProjectReader|本地文件|read_file|读取工具)|工具调用配额为\s*0"
@@ -200,12 +204,17 @@ def reader_warning(reply):
         r"|实际读过的文件清单[：:\s]*无|无\s*read_file\s*接口", reply, re.I
     ):
         return READER_MISSING
+    if re.search(r"(?:实际(?:成功)?读取(?:的)?文件数(?:为|[：:])\s*0(?!\d)|"
+                 r"(?:实际读到|实际读取|已读)(?:的)?文件[：:]\s*无|未(?:成功)?读取到任何文件)", reply):
+        return "Gemini 报告未读取到文件，本轮不能作为复审结果。"
     if re.search(r"(?:远端服务|服务端|HTTP).{0,18}503|工具调用次数上限|未能继续读取", reply, re.I):
         return "Gemini 报告读取受限，请核对实际读过的文件和未覆盖范围。"
     return ""
 
 
 def answer_fields(reply):
+    reply = re.sub(r"https://[a-z0-9-]+\.trycloudflare\.com(?:/[^\s'\")\]）】。，]*)?",
+                   "[已隐藏临时隧道地址]", reply, flags=re.I)
     warning = reader_warning(reply)
     fields = dict(answer=reply, possible_refusal=declined(reply))
     if warning:

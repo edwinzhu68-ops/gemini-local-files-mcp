@@ -53,13 +53,20 @@
   async function attachReader(editor, job) {
     document.execCommand("insertText", false, job.marker + " ");
     document.execCommand("insertText", false, "@");
+    // The unfiltered menu can show only ten suggestions after reconnecting an app.
+    await until(() => all('.at-mentions-v2-panel button[role="menuitem"]').length,
+      "未打开工具菜单，未发送", 10000);
+    check(job);
+    if (field() !== editor || norm(editor.innerText) !== job.marker + " @")
+      throw Error("打开工具菜单时草稿已变，未发送");
+    document.execCommand("insertText", false, "ProjectReader");
     const item = await until(() => {
       const matches = all('.at-mentions-v2-panel button[role="menuitem"]')
         .filter(e => enabled(e) && e.innerText.trim() === "ProjectReader");
       return matches.length === 1 && matches[0];
     }, "没有找到唯一的 ProjectReader，请检查当前账号的工具连接。未发送。", 10000);
     check(job);
-    if (field() !== editor || norm(editor.innerText) !== job.marker + " @")
+    if (field() !== editor || norm(editor.innerText) !== job.marker + " @ProjectReader")
       throw Error("选择工具时草稿已变，未发送");
     item.click();
     await until(() => readerChip(editor), "未能确认 ProjectReader 工具标签，未发送");
