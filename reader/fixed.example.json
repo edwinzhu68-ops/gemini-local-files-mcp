@@ -1,0 +1,6 @@
+{
+  "hostname": "reader.example.com",
+  "port": 8787,
+  "tunnel": "00000000-0000-0000-0000-000000000000",
+  "redirects": ["https://client.example.com/oauth/callback"]
+}

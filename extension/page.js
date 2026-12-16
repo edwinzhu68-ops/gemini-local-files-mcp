@@ -45,7 +45,8 @@
     await until(() => choices().some(level), "未找到思考等级");
     return choices().filter(e => enabled(e) && level(e));
   }
-  const needsReader = job => job.prompt.startsWith("@ProjectReader 请只查项目 ");
+  const needsReader = job => job.prompt.startsWith("@ProjectReader 请只查项目 ") ||
+    job.prompt.startsWith("@ProjectReader 开发任务 ");
   const readerChip = editor => {
     const chips = editor.querySelectorAll(".inline-chip [data-at-mention-chip][data-mention-tool-name]");
     return chips.length === 1 && chips[0].innerText.trim() === "ProjectReader";
@@ -300,7 +301,7 @@
         if (op === "prepare" && job.observeOnly) {
           if (job.url === home || url() !== job.url || !job.marker || job.prompt)
             throw Error("只读核对需要原会话和消息标记");
-          observer = {url: job.url, marker: job.marker};
+          observer = {url: job.url, marker: job.marker, approvalAware: !!job.resumePolling};
           // Gemini initially loads only the last ten turns of longer chats.
           let nextScroll = 0;
           try {
@@ -330,7 +331,7 @@
         if (op === "send") return {ok: true};
         if (op === "read") {
           const result = read({...observer, bound: true});
-          if (grant || result.failure || result.answer || stable) return result;
+          if (observer.approvalAware || grant || result.failure || result.answer || stable) return result;
           return {url: observer.url, failure: stop() ? "原会话仍在生成" : "原会话暂时没有可确认的完整回答"};
         }
         throw Error("只读核对不支持此操作");

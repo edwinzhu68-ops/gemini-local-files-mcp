@@ -93,6 +93,22 @@ async def deliver(ctx: Context, row: dict, seconds: int | None) -> dict:
 
 
 @server.tool()
+async def gemini_task(ctx: Context, task: str, prompt: str, model: Model = "carbon",
+                      effort: Effort = "current", wait_seconds: int | None = None) -> dict:
+    """Work on one locally provisioned OAuth task. Uses visible Chrome for manual tool approval.
+    Never use for read-only questions. The owner reviews the exported patch before applying."""
+    import re
+    if not re.fullmatch("[a-z][a-z0-9-]{0,39}",task) or not prompt.strip():
+        raise ValueError("请指定本地已创建的开发任务和工作内容")
+    request = (f"@ProjectReader 开发任务 {task}。先调用 task_files，任务名不一致或工具不存在就停止。"
+               "仅用 task_read 和 task_edit 修改授权文件。调用 job_start 并用 job_status 查询，"
+               "完成后用 task_export 交付报告和补丁。区分语法检查与实际测试，未通过不得报完成。"
+               "返回交付编号、补丁哈希和残余风险。任务要求：" + prompt)
+    row = await asyncio.to_thread(jobs.start, CLIENT, request, "", model, effort, 0, "chrome")
+    return await deliver(ctx,row,wait_seconds)
+
+
+@server.tool()
 async def gemini_new_chat(
     ctx: Context,
     prompt: str,

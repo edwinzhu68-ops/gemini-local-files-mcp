@@ -3,5 +3,7 @@
 __pycache__/
 local.json
 local.json.*
+fixed.json
+fixed.json.*
 *.zip
 *.log

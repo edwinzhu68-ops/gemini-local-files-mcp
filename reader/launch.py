@@ -65,6 +65,13 @@ def record_overload(record):
     return record.levelno >= logging.CRITICAL
 
 
+def tunnel_config(fixed, port, credentials, tunnel):
+    return {"tunnel":tunnel,"credentials-file":str(credentials),
+            "ingress":[{"hostname":fixed["hostname"],"service":f"http://127.0.0.1:{port}",
+                        "originRequest":{"httpHostHeader":f"127.0.0.1:{port}"}},
+                       {"service":"http_status:404"}]}
+
+
 def serve(mode):
     guard = lock()
     if not guard:
@@ -77,9 +84,14 @@ def serve(mode):
         from service import build
         key = secrets.token_urlsafe(32)
         sock = socket.socket()
-        sock.bind(("127.0.0.1",0))
+        pairing = None
+        if mode == "fixed":
+            from pairing import Pairing, fixed_config
+            fixed = fixed_config()
+            pairing = Pairing(fixed, RUN)
+        sock.bind(("127.0.0.1",fixed["port"] if pairing else 0))
         port = sock.getsockname()[1]
-        app = build(port,key,log=LOG).streamable_http_app()
+        app = build(port,key,log=LOG,pairing=pairing).streamable_http_app()
         # Idle keep-alive connections count too. Leave room for concurrent tool discovery.
         server = uvicorn.Server(uvicorn.Config(app,access_log=False,log_level="warning",
                                                limit_concurrency=32,timeout_graceful_shutdown=5))
@@ -91,20 +103,31 @@ def serve(mode):
                 raise RuntimeError("MCP startup failed")
             time.sleep(.1)
         local = f"http://127.0.0.1:{port}"
-        endpoint = f"/{key}/mcp"
-        if mode == "share":
+        endpoint = "/mcp" if pairing else f"/{key}/mcp"
+        if mode in ("share","fixed"):
             exe = shutil.which("cloudflared.exe")
             if not exe:
                 raise RuntimeError("Install cloudflared and reopen CMD")
             save("requesting HTTPS")
-            child = subprocess.Popen([exe,"tunnel","--no-autoupdate","--http-host-header",
-                                      f"127.0.0.1:{port}","--url",local],
+            command = [exe,"tunnel","--no-autoupdate"]
+            if pairing:
+                import uuid
+                tunnel = str(uuid.UUID(fixed["tunnel"]))
+                credentials = Path.home()/".cloudflared"/(tunnel+".json")
+                if not credentials.is_file():
+                    raise RuntimeError("Missing dedicated named tunnel credentials")
+                config = RUN/"fixed.yml"
+                config.write_text(json.dumps(tunnel_config(fixed,port,credentials,tunnel)),encoding="utf8")
+                command += ["--config",str(config),"run",tunnel]
+            else:
+                command += ["--http-host-header",f"127.0.0.1:{port}","--url",local]
+            child = subprocess.Popen(command,
                                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT,**HIDDEN)
-            info = {}
+            info = {"url":pairing.origin} if pairing else {}
             def track():
                 for line in child.stdout:
                     match = re.search(rb"https://[a-z0-9-]+\.trycloudflare\.com\b",line)
-                    if match:
+                    if match and not pairing:
                         info["url"] = match[0].decode()
                     if b"Registered tunnel connection" in line:
                         info["registered"]=True
@@ -142,6 +165,25 @@ def serve(mode):
 
 def main():
     action = sys.argv[1] if len(sys.argv)>1 else "status"
+    if action in ("approve","revoke"):
+        from pairing import Pairing, fixed_config
+        provider = Pairing(fixed_config(),RUN)
+        if action=="approve":
+            code = sys.argv[2] if len(sys.argv)>2 else ""
+            request = provider.get("local",code)
+            if not request:
+                sys.exit("No matching pending request")
+            print(provider.resource,"callback:",request["callback"],"task:",provider.task or "read only")
+            if provider.work:
+                print("Editable task files:",provider.work.paths)
+                print("Checks:", "Docker unittest" if provider.work.image else "Syntax only")
+            if input("Only approve your own pairing. Type YES: ")!="YES":
+                return
+            provider.approve(code)
+            print("Approved. Return to the pairing page and click Continue.")
+        elif input("Revoke all fixed endpoint sessions? Type YES: ")=="YES":
+            provider.reset()
+        return
     if action=="_serve":
         serve(sys.argv[2])
         return
@@ -153,7 +195,7 @@ def main():
                 return
             time.sleep(.25)
         sys.exit("Still stopping. Check status.")
-    if action in ("local","share"):
+    if action in ("local","share","fixed"):
         if alive():
             print("Already running. Stop before changing mode.")
         else:
@@ -176,7 +218,7 @@ def main():
         print("Private URL copied. Keep it secret.")
         return
     elif action!="status":
-        sys.exit("local | share | copy | status | stop")
+        sys.exit("local | share | fixed | approve | revoke | copy | status | stop")
     status = state().get("status","stopped")
     print("Running:" if alive() else "Offline:",status)
     if LOG.exists():

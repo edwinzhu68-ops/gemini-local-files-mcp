@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Back to the project](../README.en.md)
 
-ProjectReader provides seven read-only MCP tools. It can list configured projects, find files, search text, read one or multiple ranges, list relevant Git commits and compare one file across revisions. It has no file editing or command execution tool.
+ProjectReader provides seven read-only MCP tools by default. It can list configured projects, find files, search text, read one or multiple ranges, list relevant Git commits and compare one file across revisions. See [advanced setup](../docs/advanced.md) for the separate opt-in OAuth development mode.
 
 ## Before you share
 

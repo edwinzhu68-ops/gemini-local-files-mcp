@@ -13,14 +13,20 @@ SAFE = ToolAnnotations(readOnlyHint=True, destructiveHint=False,
                        openWorldHint=False, idempotentHint=True)
 
 
-def build(port, key, settings="local.json", log=None):
+def build(port, key, settings="local.json", log=None, pairing=None):
     for project in load(settings).values():
         project.active()
     # Each call sees one complete configuration, including an empty allowlist.
     scope = ContextVar("reader_scope")
     server = FastMCP("ProjectReader", host="127.0.0.1", port=port,
-                     streamable_http_path=f"/{key}/mcp", stateless_http=True,
+                     auth=pairing.settings() if pairing else None, auth_server_provider=pairing,
+                     streamable_http_path="/mcp" if pairing else f"/{key}/mcp", stateless_http=True,
                      json_response=True, log_level="ERROR", max_request_body_size=32768)
+    if pairing:
+        server.custom_route("/pair/{ticket}", methods=["GET","POST"])(pairing.pair)
+        if pairing.work:
+            from workbench import attach
+            attach(server,pairing.work)
 
     def tool(func):
         @wraps(func)

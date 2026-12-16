@@ -8,6 +8,8 @@
 
 ## Try it with one file
 
+The default connection is read-only. [Advanced setup](docs/advanced.md) covers a stable HTTPS endpoint, OAuth pairing, optional tab suspension and isolated Git patch delivery.
+
 You need Windows 11 and a Gemini account that can add a server in [Gemini developer mode](https://gemini.google.com/devmode?hl=en). Check for **Create new** before installing. No Gemini desktop app or API key is required.
 
 **Sharing is read-only, but it uses a public HTTPS tunnel.** Anyone with the full URL can read the selected files and their accessible Git history across all configured projects. Google receives the text Gemini reads. Start with the included demo and keep the link private.

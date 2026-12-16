@@ -14,4 +14,8 @@ if not exist ".venv\Scripts\python.exe" (
   echo Run bridge.cmd setup first.
   exit /b 1
 )
+if /i "%~1"=="approve" (
+  ".venv\Scripts\python.exe" -X utf8 launch.py approve "%~2"
+  exit /b
+)
 ".venv\Scripts\python.exe" -X utf8 launch.py "%~1"

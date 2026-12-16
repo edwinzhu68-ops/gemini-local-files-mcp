@@ -44,6 +44,8 @@ test("only a matching native ProjectReader card gets one click", async () => {
     Object.assign(local,{policy}));
   const text = (tool,args) => 'ProjectReader\nLet Gemini use "'+tool+'" from ProjectReader\nTool: '+tool+'\n'+args+'\n拒绝\n允许';
   const project = "project: demo";
+  for (const tool of ["task edit","task export","job start","job stop"])
+    assert.equal(local.permitted(text(tool,project),policy),false);
   assert.ok(local.permitted(text("read files",project+"\nranges: Data/x.json:1:500|Version.txt:2:1000"),policy));
   assert.ok(local.permitted(text("read files",project+"\nranges: Data/x.json:620-660|Version.txt:1805-1850"),policy));
   for (const span of ["1805:1850","1850-1805","1-1001","0-12"])

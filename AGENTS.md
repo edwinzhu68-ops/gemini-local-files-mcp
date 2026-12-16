@@ -4,6 +4,8 @@
 
 ## 先确认 Gemini 能读文件
 
+只有用户明确要求开发且已在本机创建独立任务、启用固定 OAuth 连接时，才调用 `gemini_task(task="demo", prompt="…")`。它使用可见 Chrome，开发工具卡由用户手动批准。保持原任务编号收答，在本机核对交付目录里的补丁、基线和测试类型。语法通过不代表功能通过。禁止自动合并或推送。默认查文件、审代码仍用原来的只读工具。详见[进阶设置](docs/advanced.md)。
+
 多段读取用 `read_files`，例如 `ranges="src/A.cs:1-300|src/B.cs:1805-1850"`，包含首尾两行。旧格式 `src/B.cs:1805:46` 的末项是行数。返回的 `remaining` 非空时原样传回。搜索优先传 `directory="src/core"` 限定子目录。如果关键定义、调用方或存档入口没有查全，只列为待核实，不能单凭搜索缺失判定 BUG。
 
 1. 调用 `gemini_status`。查看 `projects` 和 `project_scope`，不要仅因 `reader/local.json` 不存在就断言没有配置。旧安装可以在根目录的 `.runtime/reader-path.txt` 指定已有 ProjectReader 的安装目录。保留运行中的配置与链接。连接状态只反映 Chrome 扩展。

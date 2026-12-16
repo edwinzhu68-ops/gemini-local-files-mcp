@@ -112,11 +112,22 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
         <model-response><message-content></message-content></model-response>
         <button>Copy response</button></div>
         <script>
+        if(location.pathname==='/app/aaaaaaaa'){
+          document.querySelector('user-query').innerText=localStorage.getItem('original');
+          document.querySelector('message-content').innerText='one/app/aaaaaaaa';
+        }
         function send(){
           const q=document.querySelector('.ql-editor').innerText;
           document.querySelector('user-query').innerText=q;
           const suffix=({one:'aaaaaaaa',two:'bbbbbbbb',three:'cccccccc',four:'dddddddd'})[q.split(' ').pop()];
           if(location.pathname==='/app')history.pushState({},'', '/app/'+suffix);
+          if(suffix==='aaaaaaaa'){
+            localStorage.setItem('original',q);
+            const stop=document.createElement('button');
+            stop.innerText='Stop response';
+            document.body.appendChild(stop);
+            return;
+          }
           document.querySelector('message-content').innerText=q.split(' ').pop()+location.pathname;
         }
         </script>"""
@@ -143,7 +154,11 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
                 enqueue(2, "two")
                 enqueue(3, "three")
                 enqueue(4, "four")
-                await asyncio.wait_for(headless.serve("work"), 35)
+                (jobs.DIR/"eco-mode").touch()
+                with patch.object(headless,"ECO_AFTER",0), patch.object(headless,"ECO_PAUSE",0.1):
+                    await asyncio.wait_for(headless.serve("work"), 60)
+                (jobs.DIR/"eco-mode").unlink()
+                self.assertGreaterEqual(len(counts),5)
                 self.assertGreaterEqual(max(counts), 3)
                 for i, expected in [(1, "one/app/aaaaaaaa"), (2, "two/app/bbbbbbbb"),
                                     (3,"three/app/cccccccc"), (4,"four/app/dddddddd")]:
@@ -246,6 +261,27 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
             page.bring_to_front.assert_awaited_once()
             self.assertEqual(state["answer"], "finished")
             self.assertTrue(state["checked_at"])
+
+    async def test_eco_reopens_bound_turn_without_resending(self):
+        ctx = AsyncMock()
+        first, second = AsyncMock(), AsyncMock()
+        ctx.new_page.side_effect = [first,second]
+        link = jobs.HOME + "/abcdef123456"
+        first.url,second.url = jobs.HOME,link
+        first.evaluate.side_effect = [None, {}, {"ok":True}, {"phase":"generating","url":link}]
+        second.evaluate.side_effect = [None, {}, {"url":link,"answer":"done"}]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs,"DIR",Path(tmp)), \
+                patch.object(headless,"ECO_AFTER",0), patch.object(headless.asyncio,"sleep",new=AsyncMock()):
+            (Path(tmp)/"eco-mode").touch()
+            state = dict(job_id="d"*24,account="work")
+            await headless.ask(ctx,asyncio.Lock(),state,"e"*24,dict(url=jobs.HOME,marker="test"))
+            self.assertEqual(state.get("answer"),"done",state)
+            first.close.assert_awaited_once()
+            second.close.assert_awaited_once()
+            args = [c.args[1] for c in second.evaluate.await_args_list if len(c.args)>1]
+            self.assertEqual([op for op,_ in args],["prepare","read"])
+            self.assertTrue(args[0][1]["observeOnly"])
+            self.assertEqual(args[0][1]["prompt"],"")
 
     async def test_approval_keeps_original_tab_and_resumes(self):
         page = AsyncMock()

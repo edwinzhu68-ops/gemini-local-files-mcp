@@ -8,6 +8,9 @@ from playwright.async_api import async_playwright, Error as BrowserError, Timeou
 import accounts
 import jobs
 
+ECO_AFTER = 30
+ECO_PAUSE = 60
+
 
 class Progress:
     """Report an unchanged page without cancelling an expensive model response."""
@@ -218,6 +221,7 @@ async def ask(context, lock, state, chat, payload):
                     pass
         next_check = 0
         next_focus = time.monotonic() + 6
+        generating_since = None
         progress = Progress()
         while True:
             await asyncio.sleep(1)
@@ -229,6 +233,10 @@ async def ask(context, lock, state, chat, payload):
                                              bound="url" in state, approvalAware=True))
             now = time.monotonic()
             phase = result.get("phase")
+            if phase != "generating":
+                generating_since = None
+            elif generating_since is None:
+                generating_since = now
             warning = progress.check(result, now)
             if warning:
                 if state["state"] != "stalled" or now >= next_check:
@@ -267,6 +275,26 @@ async def ask(context, lock, state, chat, payload):
                        reader_decisions=result.get("reader_decisions", []),
                        answer_chars=len(result["answer"]), **jobs.answer_fields(result["answer"]))
                 return
+            if (sent and generating_since is not None and now-generating_since >= ECO_AFTER
+                    and link and link == state.get("url") and jobs.valid_url(link)
+                    and (jobs.DIR/"eco-mode").is_file()):
+                # Only a bound, actively generating turn may sleep. Reopen in
+                # observation mode so a reload can never submit the prompt twice.
+                await page.close()
+                page = None
+                update(phase="sleeping", checked_at=int(time.time()))
+                await asyncio.sleep(ECO_PAUSE)
+                page = await asyncio.wait_for(context.new_page(), 30)
+                response = await page.goto(link, wait_until="domcontentloaded")
+                check_access(page.url, response)
+                await verify_entry(page, link)
+                async with lock:
+                    await page.bring_to_front()
+                    await page.evaluate((jobs.BASE/"extension/page.js").read_text(encoding="utf8"))
+                    await call("prepare", dict(payload, url=link, prompt="", observeOnly=True,
+                                               continueApproval=True, resumePolling=True))
+                next_check = 0
+                generating_since = None
     except GoogleVerification as exc:
         if sent or payload.get("verified_once") or payload.get("observeOnly"):
             update(state="uncertain" if sent else "error", monitoring=False, message=str(exc))
