@@ -42,6 +42,32 @@ class Sources(unittest.TestCase):
         self.assertEqual(bundle.infer("- 例.cs → 未找到"),["missing:例.cs"])
         self.assertEqual(bundle.infer("- 例.cs → src/例.cs 或 src/b.cs\n"),["src/例.cs","src/b.cs"])
 
+    def test_snapshot_ranges(self):
+        files = {"src/data.csv":[bundle.PART_HEADER,"1-2 src/data.csv.parts/0001.txt",
+                                 "2-4 src/data.csv.parts/0002.txt"],
+                 "src/data.csv.parts/0001.txt":["1@1 ignore","2@1 甲乙"],
+                 "src/data.csv.parts/0002.txt":["2@3 丙","3@1 ","4@1 end"]}
+        with patch.object(bundle.Project,"lines",side_effect=files.__getitem__):
+            data,row = bundle.build("default","demo",["src/data.csv:2-3"],True)
+            self.assertTrue(data.decode().endswith("2: 甲乙丙\n3: \n"))
+            self.assertEqual(row["attachment_files"],["src/data.csv:2-3"])
+            with self.assertRaisesRegex(RuntimeError,"第 2 项.*原文件共 4 行"):
+                bundle.build("default","demo",["src/data.csv:1-1","src/data.csv:4-5"],True)
+            files["src/data.csv.parts/0002.txt"][0]="2@4 丙"
+            with self.assertRaisesRegex(RuntimeError,"字符位置"):
+                bundle.build("default","demo",["src/data.csv:2-2"],True)
+            files["src/data.csv"][1]="1-2 other/file.txt"
+            with self.assertRaisesRegex(RuntimeError,"索引路径"):
+                bundle.build("default","demo",["src/data.csv:1-2"],True)
+
+    def test_snapshot_scope(self):
+        (self.root/"src/map.cs").write_text(bundle.PART_HEADER+"\n1-1 src/map.cs.parts/0001.txt\n",encoding="utf8")
+        folder = self.root/"src/map.cs.parts"
+        folder.mkdir()
+        (folder/"0001.txt").write_text("1@1 hidden")
+        with self.assertRaisesRegex(RuntimeError,"第 1 项"):
+            bundle.build("default","demo",["src/map.cs:1-1"],True)
+
     def test_scope(self):
         with patch.object(jobs,"account_for",return_value="default"),self.assertRaises(ValueError):
             jobs.start("Local","@ProjectReader 请只查项目 demo，。任务：请读 src/例.cs",source_files=[])
