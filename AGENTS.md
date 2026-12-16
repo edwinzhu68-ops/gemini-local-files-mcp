@@ -29,6 +29,8 @@
 
 用户需要给附件补充文件、又不想扩大 HTTPS 共享范围时，可在桥的 `.runtime/attachment-extras.json` 单独配置，例如 `{"default":{"demo":{"reader_root":"D:/demo","root":"D:/private-copy","files":["docs/table.csv"]}}}`。原项目仍须授权附件，且 reader_root 必须匹配当前项目根目录。files 逐个列明补充目录下的相对路径，分片也要逐个列明。同名路径在附件中优先使用补充副本。用 local 直接发给 Google，ProjectReader 不会读取这份配置。
 
+批量对照前，先检查每题是否附有双方相关实现和调用位置。只有规则文档或只附一侧时，先补材料。统计时分别记录收到了回答、格式正确、实际有证据的条数。即使状态是 finished，也要排除拒答和缺证据的条目。连续拒答时暂停批量，核对原会话和附件清单，不自动重复发送。
+
 ## 安装到用户指定的客户端
 
 1. 确认在 Windows 交互桌面，有 Python 3.11 和 Chrome。由用户登录 Google，并确认要使用的账号。不要读取登录凭据。

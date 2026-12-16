@@ -135,6 +135,14 @@ class Sources(unittest.TestCase):
         self.assertEqual(len(turns),2)
         self.assertTrue(row["attachment_fallback"])
 
+    def test_local_prompt_preserves_task_and_uncertainty_format(self):
+        body = "请比较两份文件。缺少依据时填「查不到」。\n【完成】"
+        prefix,task = bundle.local_prompt(body).split("\n\n",1)
+        self.assertEqual(task,body)
+        self.assertIn("TXT",prefix)
+        self.assertNotIn("工具",prefix)
+        self.assertNotIn("待核",prefix)
+
     def test_direct_and_no_retry(self):
         turns,_ = self.simulate("local","")
         self.assertEqual(len(turns),1)

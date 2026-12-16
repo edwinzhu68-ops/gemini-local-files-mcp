@@ -191,6 +191,5 @@ def build(account, project, specs, explicit):
 
 
 def local_prompt(body):
-    return ("本次请直接阅读随题上传的 TXT 附件，不调用外部工具。以下原题中有关调用工具、"
-            "搜索或读取本机路径的说明均改为查阅附件。文件名和行号见附件，未覆盖的内容标待核，"
-            "不要推测。只按原题要求作答。\n\n"+body)
+    return ("请仅依据随题 TXT 中的资料作答。路径和行号用于定位附件中的原文。"
+            "证据不足的部分按题目指定格式说明，避免推测。\n\n"+body)
