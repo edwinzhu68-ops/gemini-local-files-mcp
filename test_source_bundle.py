@@ -68,6 +68,23 @@ class Sources(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"第 1 项"):
             bundle.build("default","demo",["src/map.cs:1-1"],True)
 
+    def test_local_supplement(self):
+        extra = self.root/"extra"
+        extra.mkdir()
+        (extra/"a.cs").write_text("local only")
+        (extra/"b.cs").write_text("out of scope")
+        rule = dict(root=str(extra),reader_root=str(self.root),files=["a.cs"])
+        config = self.root/"attachment-extras.json"
+        jobs.save(config,{"default":{"demo":rule}})
+        data,_ = bundle.build("default","demo",["src/例.cs","a.cs"],True)
+        self.assertIn(b"local only",data)
+        with self.assertRaises(RuntimeError):
+            bundle.build("default","demo",["b.cs"],True)
+        rule["reader_root"] = str(extra)
+        jobs.save(config,{"default":{"demo":rule}})
+        with self.assertRaises(RuntimeError):
+            bundle.build("default","demo",["a.cs"],True)
+
     def test_scope(self):
         with patch.object(jobs,"account_for",return_value="default"),self.assertRaises(ValueError):
             jobs.start("Local","@ProjectReader 请只查项目 demo，。任务：请读 src/例.cs",source_files=[])

@@ -27,6 +27,8 @@
 
 遇到快照分片索引（每行带原行号@起始字符）时，附件清单直接填原路径和原行号，如 translations.csv:2470-2495。桥会按索引拼回原文，原路径和分片都须在授权范围内。大文件请选行，省略范围会按全文计算大小。报错中的第几项从 1 开始。
 
+用户需要给附件补充文件、又不想扩大 HTTPS 共享范围时，可在桥的 `.runtime/attachment-extras.json` 单独配置，例如 `{"default":{"demo":{"reader_root":"D:/demo","root":"D:/private-copy","files":["docs/table.csv"]}}}`。原项目仍须授权附件，且 reader_root 必须匹配当前项目根目录。files 逐个列明补充目录下的相对路径，分片也要逐个列明。同名路径在附件中优先使用补充副本。用 local 直接发给 Google，ProjectReader 不会读取这份配置。
+
 ## 安装到用户指定的客户端
 
 1. 确认在 Windows 交互桌面，有 Python 3.11 和 Chrome。由用户登录 Google，并确认要使用的账号。不要读取登录凭据。
