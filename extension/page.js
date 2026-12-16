@@ -294,6 +294,7 @@
   globalThis.geminiChat = async (op, job) => {
     try {
       if (op === "prepare") {
+        if (job.attachment) throw Error("当前后台进程不支持本机附件，请等在途任务完成后重连。未发送。");
         grant = !job.observeOnly || job.continueApproval ? job.readerGrant : null;
         grantedMarker = job.marker;
       }
@@ -341,6 +342,10 @@
       if (op === "prepare") return await prepare(job);
       if (op === "send") {
         check(job);
+        const attachments = document.querySelectorAll("gem-attachment");
+        if (job.attachmentStem ? attachments.length !== 1 ||
+            !attachments[0].innerText.includes(job.attachmentStem) : attachments.length !== 0)
+          throw Error("附件与任务不符，未发送");
         if (needsReader(job) && !readerChip(field(),job)) throw Error(appName(job) + " 工具标签已丢失，未发送");
         if (norm(field().innerText) !== norm(job.marker + " " + job.prompt) || !submit())
           throw Error("草稿与待发送内容不符，请检查标签页");

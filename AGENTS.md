@@ -4,6 +4,12 @@
 
 ## 先确认 Gemini 能读文件
 
+后台 Chrome 支持本机附件。先看 `gemini_status.attachment_projects`，只有用户在 `.runtime/attachment-consent.json` 中允许的专用账号和项目可用。不要替用户扩大授权。附件随问题发给 Google，用户不希望上传时指定 `source_mode="reader"`。
+
+新建、追问和并行每题都可传 `source_mode` 和 `source_files`。例如 `{"project":"demo","source_mode":"local","source_files":["settings.json:1-5"],"prompt":"读附件，列出设置值"}`。行号从 1 开始，包含末行。只用项目相对路径，最多 32 项、合计 2,000,000 字节，超限请缩小选区。显式清单里任一项失败就不上传。直接附件无需启动 HTTPS 服务。
+
+默认 `auto` 优先读工具。已授权项目若没有传清单，会从本题原文中的相对路径或 `- 文件名 → 相对路径` 清单取文件。未指定范围可能上传全文。跨项目核对要明确列出两边的文件。不要指望附件模式自行搜索缺失的调用方。原题报告读取失败时，附件优先于常规追问，只补一次。新题补发另开会话，追问保留原会话。用原 job_id 等待，`first_job_id` 可查首答。核对 `attachment_files`、`attachment_omitted` 和正文证据，附件上传不等于 Gemini 读完。若 `review_blocked` 为真，先待核。未启用附件的项目沿用下面的流程。
+
 自写脚本在 Windows 上使用 MCP 的 stdio 客户端时，从调用到所有题收完保持同一个客户端打开。`queued` 只代表已排队。提前退出可能连带结束派题进程。用 `gemini_result` 轮询相同编号；遇到 `uncertain` 先核对原会话，不要直接重发。
 
 批量读本机任务书时，给 `gemini_parallel` 每项传 `prompt_file` 代替 `prompt`。可另传 `prompt_prefix_file`，桥会按“前缀、两个换行、原文”拼接。两者均为本机绝对路径。用户须在桥目录 `.runtime/prompt-sources.json` 明确列出允许的目录或单文件，例如 `{"directories":["D:/Tasks"],"files":["D:/Notes/header.md"]}`。只查目录直接子文件，限 UTF-8 的 .md 和 .txt。内容会发给 Google，不需要通过 HTTPS 开放任务书目录。各题和项目说明合计每题上限 32000 字符，失败看该题的 message。
@@ -16,6 +22,8 @@
 2. 首次安装先获取仓库，按 [reader/README.md](reader/README.md) 在 reader 目录执行 `bridge.cmd setup`。让用户通过 `configure.cmd` 选择文件夹、扩展名并预览范围。解释链接持有人可读取该范围和相关历史。得到用户对共享范围的确认后才运行 `share.cmd`。由用户亲自把私密链接粘贴到 Gemini 开发者模式，连接命名为 ProjectReader。不要打印、索取或转发链接。
 3. 若只使用 Gemini 网页，直接在网页提问。需要 Claude 或 Codex 调用时再装对话桥。验收时选一个用户允许的测试文件，给 `gemini_new_chat` 传入 `{"project":"game","prompt":"请实际读取说明.txt第一行，逐字返回"}`，替换项目名、文件名。不要把预期答案放进问题。用 `bridge.cmd status` 核对相应项目的 read_file 调用，比较原文。
 4. 查本地项目时只发任务、相对路径或关键词。给新建、追问和并行的每个问题传 `project`，桥会自动加上 @ProjectReader。让 Gemini 自己搜索、分段读文件，注明路径和行号。32000 字符限制针对问题，不要因此截取源码代替读取。目录未授权时说明缺少的范围，不要自行扩大、改发源码或假装查过。不同项目用不同对话。项目名称是任务指引，同一连接中的项目共用授权范围。
+
+附件答复可能带语言标签和附件名，按任务书标记解析，逐条核对原文。路径后的 :10-14 表示第 10 至 14 行，:10:5 表示从第 10 行开始取 5 行。
 
 ## 安装到用户指定的客户端
 

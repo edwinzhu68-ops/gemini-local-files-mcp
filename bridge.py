@@ -19,9 +19,16 @@ if CLIENT not in ("Codex", "Claude", "Local"):
 Model = Literal["current", "auto", "hydrogen", "neon", "carbon"]
 Effort = Literal["current", "low", "medium", "high"]
 Transport = Literal["auto", "chrome", "headless"]
+SourceMode = Literal["auto","reader","local"]
+
+
+def source_options(mode,files):
+    return {} if mode=="auto" and files is None else dict(source_mode=mode,source_files=files)
 
 
 class Question(BaseModel):
+    source_mode: SourceMode = "auto"
+    source_files: list[str] | None = Field(default=None,max_length=32,description="Approved relative paths or path:start-end for a local text attachment")
     prompt: str = Field(default="", max_length=jobs.PROMPT_LIMIT)
     prompt_file: str = Field(default="", description="Absolute allowed local UTF-8 task file instead of prompt")
     prompt_prefix_file: str = Field(default="", description="Optional allowed UTF-8 file prepended to this question")
@@ -109,7 +116,9 @@ server = FastMCP(
         "Use gemini_new_chat once for a new topic. Use Chrome tabs. Default to Carbon. Neon sometimes refuses mid-answer. "
         "Use gemini_parallel for independent questions in one request. "
         "For local projects, check gemini_status.projects and supply project with a short task. "
-        "Gemini reads files via ProjectReader. Never substitute pasted code without permission. "
+        "For attachment_projects, auto uses ProjectReader first then one local attachment on failure. "
+        "Use source_mode=local and source_files for direct attachments, or reader to prevent uploads. "
+        "Check attachment_files and attachment_omitted. Never substitute pasted code without permission. "
         "When approval_required, show the original URL to the user for their decision. Never approve for them. "
         "If monitoring is true, fetch the same job_id after their decision. Check reader_warning before accepting reviews. "
         "Omit wait_seconds for direct delivery. Return the answer to the requesting conversation. "
@@ -162,10 +171,13 @@ async def gemini_new_chat(
     wait_seconds: int | None = None,
     transport: Transport = "auto",
     project: str = "",
+    source_mode: SourceMode = "auto",
+    source_files: list[str] | None = None,
 ) -> dict:
     """Ask Gemini. For local files set project from gemini_status.projects and describe the task without pasting code."""
     prompt = project_prompt(prompt, project)
-    row = await asyncio.to_thread(jobs.start, CLIENT, prompt, "", model, effort, 0, transport)
+    row = await asyncio.to_thread(jobs.start, CLIENT, prompt, "", model, effort, 0, transport,
+                                  **source_options(source_mode,source_files))
     return await deliver(ctx, row, wait_seconds)
 
 
@@ -178,10 +190,13 @@ async def gemini_reply(
     effort: Effort = "current",
     wait_seconds: int | None = None,
     project: str = "",
+    source_mode: SourceMode = "auto",
+    source_files: list[str] | None = None,
 ) -> dict:
     """Continue chat_id. Omit wait_seconds to receive the answer in this call. Check for refusals."""
     prompt = project_prompt(prompt, project)
-    row = await asyncio.to_thread(jobs.start, CLIENT, prompt, chat_id, model, effort, 0)
+    row = await asyncio.to_thread(jobs.start, CLIENT, prompt, chat_id, model, effort, 0,
+                                  **source_options(source_mode,source_files))
     return await deliver(ctx, row, wait_seconds)
 
 
@@ -205,7 +220,8 @@ async def gemini_parallel(ctx: Context, questions: list[Question], wait_seconds:
             prepared = await asyncio.to_thread(question_prompt, question)
             row = await asyncio.to_thread(
                 jobs.start, CLIENT, prepared, question.chat_id,
-                question.model, question.effort, 0, question.transport or transport
+                question.model, question.effort, 0, question.transport or transport,
+                **source_options(question.source_mode,question.source_files)
             )
             return dict(row, index=index)
         except (ValueError, FileNotFoundError) as exc:
@@ -242,6 +258,7 @@ async def gemini_result(ctx: Context, job_id: str, wait_seconds: int | None = No
 @server.tool()
 def gemini_status() -> dict:
     """Report Chrome connection and configured project scopes. Verify live access with ProjectReader."""
+    import source_bundle
     scope = reader_scope()
     name = accounts.selected()
     return {
@@ -254,6 +271,7 @@ def gemini_status() -> dict:
         "extension_connected": jobs.connected(),
         "projects": sorted(scope),
         "project_scope": scope,
+        "attachment_projects": sorted(set(scope).intersection(source_bundle.allowed(name))),
         "default_model": "carbon",
         "transports": ["auto", "chrome", "headless"],
         "models": ["current", "auto", "hydrogen", "neon", "carbon"],

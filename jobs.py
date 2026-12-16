@@ -76,7 +76,8 @@ def result(job_id, wait_seconds=0):
 
 
 def start(
-    client, prompt, chat_id="", model="carbon", effort="current", wait_seconds=None, transport="auto"
+    client, prompt, chat_id="", model="carbon", effort="current", wait_seconds=None, transport="auto",
+    *, source_mode="auto", source_files=None
 ):
     if not prompt.strip() or len(prompt) > PROMPT_LIMIT or "\x00" in prompt:
         raise ValueError(f"Message must contain 1–{PROMPT_LIMIT} text characters.")
@@ -87,6 +88,16 @@ def start(
     if effort not in ("current", "low", "medium", "high"):
         raise ValueError("Unknown effort")
     account = account_for(chat_id, transport)
+    if source_mode not in ("auto","reader","local"):
+        raise ValueError("Invalid source mode")
+    if source_mode=="local" or source_files is not None:
+        import source_bundle
+        match = re.match(r"^@ProjectReader 请只查项目 ([\w-]{1,40})，",prompt)
+        if not match or match[1] not in source_bundle.allowed(account) or source_mode=="reader":
+            raise ValueError("本机附件需要授权项目和 headless 账号，不能用于 reader 模式。")
+        if source_files is not None and (not isinstance(source_files,list) or not 1<=len(source_files)<=source_bundle.MAX_FILES
+                             or not all(isinstance(x,str) for x in source_files)):
+            raise ValueError("请指定最多 32 个相对文件路径。")
     job = secrets.token_hex(12)
     path = file("job", job)
     proc = subprocess.Popen(
@@ -98,10 +109,10 @@ def start(
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     save(path, dict(job_id=job, state="queued", client=client, chat_id=chat_id, pid=proc.pid,
-                    account=account))
+                    account=account,source_mode=source_mode))
     with proc.stdin:
         proc.stdin.write(
-            json.dumps([prompt, model, effort, transport], ensure_ascii=False).encode()
+            json.dumps([prompt, model, effort, transport,source_files], ensure_ascii=False).encode()
         )
     return result(job, wait_seconds)
 
@@ -203,8 +214,9 @@ def reader_warning(reply):
                  r"Cloudflare Tunnel.{0,16}源站不可达)", reply, re.I):
         return READER_OFFLINE
     if re.search(
-        r"(?:未挂载|未接入|未连接|没有挂载|无法调用|未提供|没有可用的?|未启用|未加载).{0,32}"
-        r"(?:ProjectReader|本地文件|read_file|读取工具)|工具调用配额为\s*0"
+        r"(?:未挂载|未接入|未连接|没有挂载|无法调用|未提供|没有可用的?|未启用|未加载|缺少).{0,32}"
+        r"(?:ProjectReader|本地文件|read_file|读取工具|读取.{0,16}文件的工具)|工具调用配额为\s*0"
+        r"|(?:未能|未)(?:实际)?读取到(?:任何)?文件内容|(?:无法|未能)实际读取.{0,12}(?:本地|仓库|项目)文件"
         r"|ProjectReader.{0,36}(?:不可用|未挂载|无法调用|未启用|未加载)"
         r"|实际读过的文件清单[：:\s]*无|无\s*read_file\s*接口", reply, re.I
     ):
@@ -271,12 +283,33 @@ def needs_reader_followup(row):
 def work(job):
     path = file("job", job)
     args = json.loads(sys.stdin.buffer.read().decode())
+    files = args.pop() if len(args)==5 else None
     initial = get(path)
     chat_id = initial["chat_id"] or secrets.token_hex(12)
     match = re.match(r"^@ProjectReader 请只查项目 ([\w-]{1,40})，", args[0])
     with exclusive("web-" + chat_id):
         if not match:
             return run_turn(job, chat_id, args)
+
+        import source_bundle
+        project = match[1]
+        mode = initial.get("source_mode","auto")
+        body = args[0].partition("。任务：")[2] or args[0][match.end():]
+        specs = files if files is not None else source_bundle.infer(body)
+        enabled = project in source_bundle.allowed(initial.get("account")) and mode!="reader"
+
+        def local_turn(target, **extra):
+            prompt = source_bundle.local_prompt(body)
+            if not enabled or not specs or len(prompt)>PROMPT_LIMIT:
+                save(path,dict(initial,**extra,state="error",message="未授权附件、没有可识别路径或题目超长，未发送。"))
+                return
+            save(path,dict(initial,**extra,state="opening",phase="local_attachment",
+                           source_used="local",reader_followup_enabled=False))
+            return run_turn(job,target,[prompt,args[1],args[2],"headless"],
+                            attachment=dict(project=project,specs=specs,explicit=bool(files)))
+
+        if mode=="local":
+            return local_turn(chat_id)
 
         # Never expose a transient finished state to concurrent gemini_result readers.
         # The same conversation lock covers both turns, including older MCP clients.
@@ -296,6 +329,16 @@ def work(job):
         publish(get(first_path))
         run_turn(first, chat_id, args, publish)
         row = get(first_path)
+        # Only a definite reader failure can start a second, tool-free turn.
+        # Never take file names from model output or retry an uncertain send.
+        failed = (row["state"]=="finished" and row.get("reader_selected") and row.get("review_blocked")
+                  and not re.search(r"HTTP\s*429|请求过于频繁|人机验证|too many requests",row.get("answer",""),re.I))
+        missing = row["state"]=="error" and any(s in row.get("message","") for s in
+                   ("没有找到唯一的 ProjectReader","未能确认 ProjectReader 工具标签","未打开工具菜单"))
+        if enabled and specs and (failed or missing):
+            target = chat_id if initial.get("chat_id") else secrets.token_hex(12)
+            return local_turn(target,first_job_id=first,attachment_fallback=True,
+                              first_chat_id=row.get("chat_id",""))
         if not needs_reader_followup(row):
             publish(row)
             if settled(row):
@@ -313,7 +356,7 @@ def work(job):
         run_turn(job, chat_id, [followup, model, effort, row["transport"]])
 
 
-def run_turn(job, chat_id, args, progress=None):
+def run_turn(job, chat_id, args, progress=None, attachment=None):
     path = file("job", job)
     request = file("request", job)
     response = file("response", job)
@@ -342,7 +385,8 @@ def run_turn(job, chat_id, args, progress=None):
             update(state="opening", transport="headless", account=name)
             headless.submit(name, job, chat_id, dict(
                 marker=f"[{state['client']}-{job[:10]}]", prompt=prompt,
-                url=url, model=model, effort=effort, readerGrant=grant), progress=progress)
+                url=url, model=model, effort=effort, readerGrant=grant,
+                **({"attachment":attachment} if attachment else {})), progress=progress)
             return
         update(state="opening", transport="chrome")
         if transport not in ("chrome", "auto"):

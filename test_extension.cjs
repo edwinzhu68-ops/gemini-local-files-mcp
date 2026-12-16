@@ -8,6 +8,23 @@ const url = home + "/abcdef123456";
 const marker = "[Local-demo]";
 const source = name => fs.readFileSync(__dirname + "/extension/" + name + ".js", "utf8");
 
+test("the sender rejects missing, extra and unrelated attachments", async () => {
+  let clicks=0, files=[];
+  const job={marker,url,prompt:"read the file",attachmentStem:"sources-abc"};
+  const visible={getClientRects:()=>[1],getAttribute:()=>null};
+  const editor={...visible,innerText:marker+" "+job.prompt};
+  const send={...visible,innerText:"Send",click:()=>clicks++};
+  const ctx={location:new URL(url),document:{querySelectorAll:s=>
+    s==="gem-attachment" ? files : s.includes("ql-editor") ? [editor] : [send]}};
+  vm.runInNewContext(source("page"),ctx);
+  const good={innerText:"TXT\nsources-abc"};
+  for(files of [[],[good,good],[{innerText:"other"}]]) assert.match((await ctx.geminiChat("send",job)).error,/附件/);
+  files=[good];
+  assert.match((await ctx.geminiChat("send",{...job,attachmentStem:null})).error,/附件/);
+  assert.equal((await ctx.geminiChat("send",job)).ok,true);
+  assert.equal(clicks,1);
+});
+
 for (const app of ["ProjectReader","ProjectWriter"])
 test(app+" requires the correct unique chip through submit", async () => {
   const job = {marker, url, prompt:app==="ProjectReader" ? "@ProjectReader 请只查项目 demo，读文件" : "@ProjectWriter 开发任务 demo。修改"};
@@ -23,7 +40,7 @@ test(app+" requires the correct unique chip through submit", async () => {
     execCommand:(_, flag, value)=>{editor.innerText+=value;},
     querySelectorAll:s=>s.includes("at-mentions") ?
       (editor.innerText.endsWith("@"+app) ? [option] : [{...visible,innerText:"Other"}]) :
-      s.includes("ql-editor") ? [editor] : [submit]
+      s.includes("ql-editor") ? [editor] : s==="gem-attachment" ? [] : [submit]
   }};
   vm.runInNewContext(source("page").replace("let observer = null;",
     "let observer = null; globalThis.attach=attachReader;"),ctx);

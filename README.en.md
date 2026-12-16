@@ -8,6 +8,10 @@
 
 ## Try it with one file
 
+**Without a tunnel:** Set up the bridge and sign in to its dedicated Chrome profile. Use `reader/configure.cmd` to allow only the demo project's JSON files. Save `{"default":["demo"]}` in `.runtime/attachment-consent.json`. Ask Claude or Codex to call `gemini_new_chat` with `project="demo"`, `source_mode="local"`, `source_files=["settings.json"]` and a question about the autosave interval. The selected text goes to Google as one numbered TXT attachment and may remain in chat history. No Gemini MCP connection is needed for this mode.
+
+In headless Chrome, `auto` tries ProjectReader first and can fall back to one attachment for opted-in projects. Use `reader` to prevent attachment uploads. Specify paths such as `src/main.py:10-40` to limit the lines sent. Omit the range to send the entire file. Check `attachment_files` and `attachment_omitted` before relying on an answer.
+
 On Windows, keep a scripted MCP stdio session open until all submitted jobs finish. Closing it immediately after a queued response can terminate child processes. Poll the original job IDs instead of resubmitting.
 
 For batch jobs, `gemini_parallel` accepts a local UTF-8 `prompt_file` instead of `prompt` and an optional `prompt_prefix_file` per question. Allow specific paths in `.runtime/prompt-sources.json`, for example `{"directories":["D:/Tasks"],"files":["D:/Notes/header.md"]}`. Only direct .md and .txt files are supported. Their contents go to Gemini without sharing the folder. The bridge accepts up to 32,000 characters including the prefix and project instructions.

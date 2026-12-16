@@ -179,6 +179,28 @@ async def verify_entry(page, expected):
     raise RuntimeError("Gemini 未进入指定的对话，未发送。请检查账号、会话地址或网页提示。")
 
 
+async def attach_sources(page, data, link, job_id):
+    stem = "sources-" + job_id[:12]
+    if route(page.url)!=route(link) or await page.locator("gem-attachment").count():
+        raise RuntimeError("会话地址变化或存在其他附件，未上传。")
+    picker = page.locator('uploader > input[type=file][accept*=".txt"]')
+    if await picker.count()!=1:
+        raise RuntimeError("找不到唯一的 Gemini 文本附件入口，未上传。")
+    await picker.set_input_files(dict(name=stem+".txt",mimeType="text/plain",buffer=data),timeout=15000)
+    try:
+        await page.wait_for_function("""stem => {
+            const files = document.querySelectorAll('gem-attachment');
+            return files.length === 1 && files[0].innerText.includes(stem) &&
+              !files[0].querySelector('[role=progressbar],mat-spinner,[aria-busy=true]') &&
+              [...document.querySelectorAll('button')].some(b=>b.getClientRects().length &&
+                /^(发送|发送提示|Send message|Submit|Send)$/i.test(b.ariaLabel || b.innerText.trim()) &&
+                !b.disabled && b.getAttribute("aria-disabled")!=="true");
+        }""",arg=stem,timeout=60000)
+    except BrowserTimeout:
+        raise RuntimeError("无法确认 Gemini 已接受附件，请核对草稿。未发送问题。") from None
+    return stem
+
+
 async def ask(context, lock, state, chat, payload):
     path = jobs.file("job", state["job_id"])
     page = None
@@ -239,8 +261,21 @@ async def ask(context, lock, state, chat, payload):
             if route(page.url) != route(payload["url"]):
                 raise RuntimeError("等待发题时地址发生变化，未发送。")
             await asyncio.wait_for(page.evaluate((jobs.BASE / "extension/page.js").read_text(encoding="utf8")), 30)
+            # Keep the local source selection and file content out of page scripts.
+            spec = payload.get("attachment")
+            payload = {k:v for k,v in payload.items() if k!="attachment"}
+            if spec:
+                import source_bundle
+                data,receipt = await asyncio.to_thread(source_bundle.build,state["account"],**spec)
             selection = await call("prepare", payload)
             if not payload.get("observeOnly"):
+                if spec:
+                    update(phase="uploading")
+                    payload["attachmentStem"] = await attach_sources(page,data,payload["url"],state["job_id"])
+                    del data
+                    selection.update(receipt)
+                    if receipt["attachment_omitted"]:
+                        selection.update(review_blocked=True,attachment_incomplete=True)
                 update(state="sending", **selection)
                 sent = True
                 await call("send", payload)

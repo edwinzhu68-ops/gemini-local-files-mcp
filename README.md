@@ -2,8 +2,6 @@
 
 简体中文 · [English](README.en.md) · [下载 Windows 预览版](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/archive/refs/heads/main.zip) · [MIT 许可](LICENSE)
 
-批量派题可以让 Claude 或 Codex 直接传任务书路径和公共说明文件，免去逐题复制。参见 [AI 使用说明](AGENTS.md)。任务书正文会发送给 Gemini，任务目录不必公开。
-
 **让 Gemini 网页版直接读你电脑里的项目文件。Claude 和 Codex 也能调用它查代码，结果回到原来的对话。**
 
 你选好允许读取的文件夹和文件类型，Gemini 就能自己找文件、搜代码、分段阅读，还能查看 Git 提交和改动。默认只读，不能改文件。
@@ -11,6 +9,16 @@
 想固定连接地址、让后台标签页休眠，或者让 Gemini 在独立分支改代码并交回补丁？看[进阶设置](docs/advanced.md)。这些功能都需要单独开启。
 
 ![示例图：从选中的 settings.json 读取自动保存间隔，Gemini 回答 45 秒](docs/example.svg)
+
+## 不想开公网连接，怎么让 Gemini 读文件？
+
+用 Claude 或 Codex 调用后台 Chrome 时，可以把指定文件打成一份带行号的 TXT 附件。直接发附件不需要隧道，也不用在 Gemini 添加 ProjectReader。文件内容仍会上传到 Google，可能保留在聊天记录里。请只选可以分享的资料。
+
+1. 安装[对话桥](#自己安装)，登录专用 Chrome。在 `reader` 里用 `configure.cmd` 选择项目和允许的文件类型，保存即可。比如把 [demo](demo) 配成 `demo`，只允许 `.json`。
+2. 在桥的 `.runtime/attachment-consent.json` 写入 `{"default":["demo"]}`。`default` 是专用 Chrome 账号代号。删掉这个文件即可停止后续上传。
+3. 告诉 Claude 或 Codex “用 gemini_new_chat，project 填 demo，source_mode 填 local，source_files 填 `["settings.json"]`，问 Gemini 自动保存间隔是多少。”
+
+已经接好 ProjectReader 的项目也可以启用上面的授权。默认 `auto` 优先让 Gemini 自己查，确认读取失败且有指定路径时才补发一次附件。`reader` 禁止附件。未指定行号时可能上传整个文件。批量任务书和精确选行见 [AI 使用说明](AGENTS.md)。
 
 ## 第一次试用
 
