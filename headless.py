@@ -182,6 +182,7 @@ async def ask(context, lock, state, chat, payload):
     path = jobs.file("job", state["job_id"])
     page = None
     sent = False
+    recovered = False
 
     def update(**fields):
         state.update(fields)
@@ -194,6 +195,18 @@ async def ask(context, lock, state, chat, payload):
         if result.get("error"):
             raise RuntimeError(result["error"])
         return result
+
+    async def reopen(link):
+        nonlocal page
+        page = await asyncio.wait_for(context.new_page(), 30)
+        response = await page.goto(link, wait_until="domcontentloaded")
+        check_access(page.url, response)
+        await verify_entry(page, link)
+        async with lock:
+            await page.bring_to_front()
+            await page.evaluate((jobs.BASE/"extension/page.js").read_text(encoding="utf8"))
+            await call("prepare", dict(payload, url=link, prompt="", observeOnly=True,
+                                       continueApproval=True, resumePolling=True))
 
     try:
         page = await asyncio.wait_for(context.new_page(), 30)
@@ -229,8 +242,24 @@ async def ask(context, lock, state, chat, payload):
                 async with lock:
                     await asyncio.wait_for(page.bring_to_front(), 10)
                 next_focus = time.monotonic() + 6
-            result = await call("read", dict(marker=payload["marker"], url=state.get("url", payload["url"]),
-                                             bound="url" in state, approvalAware=True))
+            try:
+                result = await call("read", dict(marker=payload["marker"], url=state.get("url", payload["url"]),
+                                                 bound="url" in state, approvalAware=True))
+            except RuntimeError as exc:
+                link = state.get("url")
+                if (not sent or recovered or not link or not jobs.valid_url(link)
+                        or str(exc) != "对话已切换，请核对原会话"):
+                    raise
+                # Never take an answer or click an approval on the replacement
+                # page. Only resume a URL already bound to this exact turn.
+                recovered = True
+                update(phase="reopening", checked_at=int(time.time()), reopen_count=1)
+                await page.close()
+                page = None
+                await reopen(link)
+                generating_since = None
+                next_check = 0
+                continue
             now = time.monotonic()
             phase = result.get("phase")
             if phase != "generating":
@@ -284,15 +313,7 @@ async def ask(context, lock, state, chat, payload):
                 page = None
                 update(phase="sleeping", checked_at=int(time.time()))
                 await asyncio.sleep(ECO_PAUSE)
-                page = await asyncio.wait_for(context.new_page(), 30)
-                response = await page.goto(link, wait_until="domcontentloaded")
-                check_access(page.url, response)
-                await verify_entry(page, link)
-                async with lock:
-                    await page.bring_to_front()
-                    await page.evaluate((jobs.BASE/"extension/page.js").read_text(encoding="utf8"))
-                    await call("prepare", dict(payload, url=link, prompt="", observeOnly=True,
-                                               continueApproval=True, resumePolling=True))
+                await reopen(link)
                 next_check = 0
                 generating_since = None
     except GoogleVerification as exc:

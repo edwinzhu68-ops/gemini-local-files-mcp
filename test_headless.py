@@ -262,6 +262,29 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(state["answer"], "finished")
             self.assertTrue(state["checked_at"])
 
+    async def test_switched_page_only_reopens_once_without_resending(self):
+        switched = {"error":"对话已切换，请核对原会话"}
+        link = jobs.HOME + "/abcdef123456"
+        for reply in ({"url":link,"answer":"recovered"}, switched):
+            ctx = AsyncMock()
+            first, second = AsyncMock(), AsyncMock()
+            ctx.new_page.side_effect = [first,second]
+            first.url, second.url = jobs.HOME, link
+            first.evaluate.side_effect = [None,{},{"ok":True},{"url":link,"phase":"generating"},switched]
+            second.evaluate.side_effect = [None,{},reply]
+            with tempfile.TemporaryDirectory() as tmp, patch.object(jobs,"DIR",Path(tmp)), \
+                    patch.object(headless.asyncio,"sleep",new=AsyncMock()):
+                state = dict(job_id="f"*24,account="work")
+                await headless.ask(ctx,asyncio.Lock(),state,"e"*24,dict(url=jobs.HOME,marker="tag"))
+                self.assertEqual(state["state"],"finished" if "answer" in reply else "uncertain")
+                self.assertEqual(state["reopen_count"],1)
+                self.assertEqual(second.goto.await_args.args[0],link)
+                args = [c.args[1] for c in second.evaluate.await_args_list if len(c.args)>1]
+                self.assertEqual([op for op,_ in args],["prepare","read"])
+                self.assertTrue(args[0][1]["observeOnly"])
+                self.assertEqual(args[0][1]["marker"],"tag")
+                self.assertEqual(args[0][1]["prompt"],"")
+
     async def test_eco_reopens_bound_turn_without_resending(self):
         ctx = AsyncMock()
         first, second = AsyncMock(), AsyncMock()
