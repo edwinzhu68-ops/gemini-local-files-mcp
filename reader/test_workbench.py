@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest.mock import patch
+from starlette.testclient import TestClient
 
 from pairing import Pairing
 from service import build
@@ -49,6 +50,23 @@ class WorkbenchTests(unittest.TestCase):
                 self.assertNotEqual(reader.db,provider.db)
                 task = provider.work
                 service = build(8787,"",cfg,pairing=provider)
+                with TestClient(service.streamable_http_app(),base_url="http://127.0.0.1:8787") as client:
+                    def request(token,path,sha):
+                        return client.post("/mcp",headers={"Authorization":"Bearer "+token,
+                            "Accept":"application/json, text/event-stream"},
+                            json=dict(jsonrpc="2.0",id=1,method="tools/call",
+                                      params=dict(name="task_edit",arguments=dict(
+                                          path=path,sha256=sha,old="5",new="6"))))
+                    sha = task.read("example.py",1,1)["sha256"]
+                    self.assertEqual(request(reader.issue("viewer").access_token,"example.py",sha).status_code,401)
+                    token = provider.issue("developer").access_token
+                    self.assertTrue(request(token,"other.py",sha).json()["result"]["isError"])
+                    self.assertFalse(request(token,"example.py",sha).json()["result"]["isError"])
+                    self.assertEqual((tree/"example.py").read_text(),"value = 6\n")
+                    self.assertEqual((repo/"example.py").read_text(),"value = 5\n")
+                    task.edit("example.py",task.read("example.py",1,1)["sha256"],"6","5")
+                    provider.reset()
+                    self.assertEqual(request(token,"example.py",sha).status_code,401)
                 async def run():
                     tools = await service.list_tools()
                     self.assertTrue({"job_start","task_edit","task_export"} <= {t.name for t in tools})

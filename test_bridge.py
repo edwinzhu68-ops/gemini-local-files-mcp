@@ -75,6 +75,35 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             ], wait_seconds=0, transport="chrome")
         self.assertEqual([r["transport"] for r in batch["results"]], ["chrome","headless"])
 
+    async def test_prompt_files_are_local_scoped_and_complete(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs,"DIR",Path(tmp)):
+            root = Path(tmp)
+            tasks = root/"tasks"
+            tasks.mkdir()
+            prefix = root/"prefix.txt"
+            prefix.write_text("header",encoding="utf-8-sig")
+            source = tasks/"task.md"
+            content = "文"*30223+"\r\n【完成】"
+            source.write_bytes(content.encode("utf-8-sig"))
+            q = self.bridge.Question
+            item = q(prompt_file=str(source),prompt_prefix_file=str(prefix))
+            with self.assertRaises(ValueError):
+                self.bridge.question_prompt(item)
+            jobs.save(root/"prompt-sources.json",dict(directories=[str(tasks)],files=[str(prefix)]))
+            self.assertEqual(self.bridge.question_prompt(item),"header\n\n"+content)
+            self.assertEqual(self.bridge.question_prompt(q(prompt="test",prompt_prefix_file=str(prefix))),"header\n\ntest")
+            invalid = [q(),q(prompt="test",prompt_file=str(source)),q(prompt_file="task.md"),
+                       q(prompt_file=str(root/"secret.txt")),q(prompt_file=str(tasks/"../prefix.txt"))]
+            with patch.object(jobs,"start",return_value=dict(job_id="one",state="opening")) as start:
+                result = await self.bridge.gemini_parallel(self.ctx,[item]+invalid,wait_seconds=0)
+                self.assertEqual(start.call_count,1)
+                self.assertEqual(start.call_args.args[1],"header\n\n"+content)
+                self.assertTrue(all(row["state"]=="error" for row in result["results"][1:]))
+            for bad in (b"\xff",b"a\x00b",b"x"*32000):
+                source.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    self.bridge.question_prompt(item)
+
     async def test_reader_opt_in(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)):
             root = Path(tmp)

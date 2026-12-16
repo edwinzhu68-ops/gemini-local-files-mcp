@@ -8,6 +8,10 @@
 
 ## Try it with one file
 
+On Windows, keep a scripted MCP stdio session open until all submitted jobs finish. Closing it immediately after a queued response can terminate child processes. Poll the original job IDs instead of resubmitting.
+
+For batch jobs, `gemini_parallel` accepts a local UTF-8 `prompt_file` instead of `prompt` and an optional `prompt_prefix_file` per question. Allow specific paths in `.runtime/prompt-sources.json`, for example `{"directories":["D:/Tasks"],"files":["D:/Notes/header.md"]}`. Only direct .md and .txt files are supported. Their contents go to Gemini without sharing the folder. The bridge accepts up to 32,000 characters including the prefix and project instructions.
+
 The default connection is read-only. [Advanced setup](docs/advanced.md) covers a stable HTTPS endpoint, OAuth pairing, optional tab suspension and isolated Git patch delivery.
 
 You need Windows 11 and a Gemini account that can add a server in [Gemini developer mode](https://gemini.google.com/devmode?hl=en). Check for **Create new** before installing. No Gemini desktop app or API key is required.

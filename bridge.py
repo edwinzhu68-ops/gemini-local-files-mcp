@@ -1,6 +1,7 @@
 """Local MCP server for Gemini conversations. Use stdio only."""
 
 import asyncio
+import stat
 import re
 from pathlib import Path
 import sys
@@ -21,12 +22,55 @@ Transport = Literal["auto", "chrome", "headless"]
 
 
 class Question(BaseModel):
-    prompt: str = Field(min_length=1, max_length=24000)
+    prompt: str = Field(default="", max_length=jobs.PROMPT_LIMIT)
+    prompt_file: str = Field(default="", description="Absolute allowed local UTF-8 task file instead of prompt")
+    prompt_prefix_file: str = Field(default="", description="Optional allowed UTF-8 file prepended to this question")
     transport: Transport | None = None
     model: Model = "carbon"
     effort: Effort = "current"
     chat_id: str = ""
     project: str = Field(default="", description="Configured ProjectReader ID for local file tasks")
+
+
+def prompt_text(source):
+    """Local opt-in, independent of the directories shared over HTTPS."""
+    try:
+        path = Path(source)
+        if (not path.is_absolute() or not re.fullmatch("[a-zA-Z]:",path.drive) or path.is_reserved()
+                or path.suffix.lower() not in {".md",".txt"} or ":" in source[2:]
+                or ".." in path.parts or any(p.endswith((" ",".")) for p in path.parts[1:])):
+            raise ValueError
+        rules = jobs.get(jobs.DIR/"prompt-sources.json")
+        if not (any(path.parent == Path(d) for d in rules.get("directories",[]))
+                or any(path == Path(f) for f in rules.get("files",[]))):
+            raise ValueError
+        for part in [path,*path.parents]:
+            if part.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError
+        if not path.is_file() or path.stat().st_nlink != 1 or path.resolve(strict=True) != path:
+            raise ValueError
+        with path.open("rb") as stream:
+            data = stream.read(jobs.PROMPT_LIMIT*4+4)
+        text = data.decode("utf-8-sig")
+        if not text.strip() or "\x00" in text or len(text)>jobs.PROMPT_LIMIT:
+            raise ValueError
+        return text
+    except (OSError,ValueError,TypeError,AttributeError):
+        raise ValueError("请检查 prompt-sources.json 授权和 UTF-8 .md/.txt 文件，未发送。") from None
+
+
+def question_prompt(question):
+    if bool(question.prompt) == bool(question.prompt_file):
+        raise ValueError("prompt 和 prompt_file 必须且只能填写一个。")
+    body = prompt_text(question.prompt_file) if question.prompt_file else question.prompt
+    if not body.strip():
+        raise ValueError("任务正文不能为空。")
+    if question.prompt_prefix_file:
+        body = prompt_text(question.prompt_prefix_file) + "\n\n" + body
+    result = project_prompt(body,question.project)
+    if len(result)>jobs.PROMPT_LIMIT or "\x00" in result:
+        raise ValueError(f"含前缀的完整提示词无效或超过 {jobs.PROMPT_LIMIT} 字符，未截断、未发送。")
+    return result
 
 
 def reader_scope():
@@ -144,6 +188,8 @@ async def gemini_reply(
 async def gemini_parallel(ctx: Context, questions: list[Question], wait_seconds: int | None = None,
                           transport: Transport = "auto") -> dict:
     """Run independent questions in separate tabs. Set project per question for ProjectReader.
+    Each question uses prompt or prompt_file and an optional prompt_prefix_file.
+    Only local UTF-8 .md/.txt paths allowed by .runtime/prompt-sources.json may be read.
     Transport applies to new chats. Each item can override it. Existing chats retain their original account and transport.
     Returns results in input order to this conversation. Never resend successful items.
     """
@@ -155,8 +201,9 @@ async def gemini_parallel(ctx: Context, questions: list[Question], wait_seconds:
 
     async def submit(index, question):
         try:
+            prepared = await asyncio.to_thread(question_prompt, question)
             row = await asyncio.to_thread(
-                jobs.start, CLIENT, project_prompt(question.prompt, question.project), question.chat_id,
+                jobs.start, CLIENT, prepared, question.chat_id,
                 question.model, question.effort, 0, question.transport or transport
             )
             return dict(row, index=index)

@@ -13,6 +13,7 @@ import time
 import psutil
 
 BASE = Path(__file__).resolve().parent
+PROMPT_LIMIT = 32000
 DIR = BASE / ".runtime"
 DIR.mkdir(exist_ok=True)
 
@@ -77,8 +78,8 @@ def result(job_id, wait_seconds=0):
 def start(
     client, prompt, chat_id="", model="carbon", effort="current", wait_seconds=None, transport="auto"
 ):
-    if not prompt.strip() or len(prompt) > 24000 or "\x00" in prompt:
-        raise ValueError("Message must contain 1–24000 text characters.")
+    if not prompt.strip() or len(prompt) > PROMPT_LIMIT or "\x00" in prompt:
+        raise ValueError(f"Message must contain 1–{PROMPT_LIMIT} text characters.")
     if transport not in ("auto", "chrome", "headless"):
         raise ValueError("Unknown transport")
     if model not in ("current", "auto", "hydrogen", "neon", "carbon"):

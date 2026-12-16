@@ -2,6 +2,8 @@
 
 简体中文 · [English](README.en.md) · [下载 Windows 预览版](https://github.com/edwinzhu68-ops/gemini-local-files-mcp/archive/refs/heads/main.zip) · [MIT 许可](LICENSE)
 
+批量派题可以让 Claude 或 Codex 直接传任务书路径和公共说明文件，免去逐题复制。参见 [AI 使用说明](AGENTS.md)。任务书正文会发送给 Gemini，任务目录不必公开。
+
 **让 Gemini 网页版直接读你电脑里的项目文件。Claude 和 Codex 也能调用它查代码，结果回到原来的对话。**
 
 你选好允许读取的文件夹和文件类型，Gemini 就能自己找文件、搜代码、分段阅读，还能查看 Git 提交和改动。默认只读，不能改文件。

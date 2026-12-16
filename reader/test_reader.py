@@ -33,6 +33,14 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(self.project.search("ALPHA",True)["matches"][0]["line"],1)
         self.assertEqual(excerpt(self.project.lines(name),2,1)["next_line"],3)
 
+    def test_extra_text_types_are_opt_in(self):
+        types = [".cfg",".tres",".tsv"]
+        for suffix in types+[".bin",".obj"]:
+            (self.src/("file"+suffix)).write_text("demo")
+        self.assertEqual(self.project.names(),["Assets/Scripts/Sample.cs"])
+        extra = Project(self.root,folders={"Assets/Scripts":types})
+        self.assertEqual(extra.names(),["Assets/Scripts/file"+ext for ext in types])
+
     def test_boundaries(self):
         for name in ("../hidden.cs","hidden.cs","Assets/Scripts/private.txt","C:/x.cs",
                      "Assets/Scripts/Sample.cs:stream","Assets/Scripts/.git/config",

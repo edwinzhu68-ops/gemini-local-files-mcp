@@ -11,7 +11,7 @@ import time
 LIMIT = 4_000_000
 SKIP_DIRS = {"node_modules","library","temp","obj","__pycache__"}
 SUFFIXES = {".cs", ".gd", ".lua", ".ts", ".js", ".py", ".cpp", ".h",
-            ".txt", ".md", ".diff", ".json", ".csv", ".shader", ".hlsl", ".gdshader"}
+            ".txt", ".md", ".diff", ".json", ".csv", ".tsv", ".cfg", ".tres", ".shader", ".hlsl", ".gdshader"}
 
 
 def relative(name):
