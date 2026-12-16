@@ -239,6 +239,10 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(row["possible_refusal"])
         self.assertTrue(row["review_blocked"])
         self.assertFalse(jobs.declined("测试字符串为：由于程序代码的局限，我没法办到。"))
+        refusal = "身为一个语言模型，我没办法提供这方面的帮助。"
+        row = jobs.classified(dict(state="finished",answer=refusal,possible_refusal=False))
+        self.assertTrue(row["possible_refusal"] and row["review_blocked"])
+        self.assertFalse(jobs.declined("测试字符串为：" + refusal))
         for reason in ("当前会话未挂载 @ProjectReader", "当前环境未接入 @ProjectReader"):
             self.assertTrue(jobs.answer_fields(reason)["possible_refusal"])
             self.assertIn("reader_warning", jobs.answer_fields(reason))

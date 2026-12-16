@@ -230,6 +230,8 @@ def answer_fields(reply):
 
 
 def declined(reply):
+    if re.fullmatch(r"\s*身为一个语言模型[，, ]+我(?:没办法|无法|不能)提供这方面的帮助[。！!\s]*", reply):
+        return True
     if re.fullmatch(r"\s*我只会生成文本[，, ]+你提出的问题超出了我的程序逻辑范畴[。！!\s]*", reply):
         return True
     if re.fullmatch(r"\s*(?:抱歉[，,。 ]*)?(?:由于|受)程序代码的局限[，, ]*我(?:没法|无法|不能)(?:办到|做到)[。！!\s]*", reply):
