@@ -10,6 +10,7 @@ import jobs
 
 ECO_AFTER = 30
 ECO_PAUSE = 60
+BLANK_CHECK_AFTER = 120
 
 
 class Progress:
@@ -196,7 +197,7 @@ async def ask(context, lock, state, chat, payload):
             raise RuntimeError(result["error"])
         return result
 
-    async def reopen(link):
+    async def reopen(link, *, snapshot=False):
         nonlocal page
         page = await asyncio.wait_for(context.new_page(), 30)
         response = await page.goto(link, wait_until="domcontentloaded")
@@ -206,7 +207,27 @@ async def ask(context, lock, state, chat, payload):
             await page.bring_to_front()
             await page.evaluate((jobs.BASE/"extension/page.js").read_text(encoding="utf8"))
             await call("prepare", dict(payload, url=link, prompt="", observeOnly=True,
-                                       continueApproval=True, resumePolling=True))
+                                       continueApproval=not snapshot, resumePolling=not snapshot))
+
+    async def snapshot_answer(link):
+        """Check a blank tab against the saved turn without interrupting it."""
+        nonlocal page
+        original, page = page, None
+        try:
+            await reopen(link, snapshot=True)
+            for _ in range(2):  # page.js requires two stable reads
+                row = await call("read", dict(marker=payload["marker"], url=link, bound=True))
+                if row.get("failure") or row.get("url") != link:
+                    break
+                if row.get("answer"):
+                    return row
+                await asyncio.sleep(1)
+        except (RuntimeError, BrowserError, asyncio.TimeoutError):
+            pass  # The original tab is still authoritative.
+        finally:
+            probe, page = page, original
+            if probe:
+                await probe.close()
 
     try:
         page = await asyncio.wait_for(context.new_page(), 30)
@@ -236,6 +257,7 @@ async def ask(context, lock, state, chat, payload):
         next_focus = time.monotonic() + 6
         generating_since = None
         progress = Progress()
+        snapshot_checked = False
         while True:
             await asyncio.sleep(1)
             if time.monotonic() >= next_focus and not lock.locked():
@@ -267,6 +289,14 @@ async def ask(context, lock, state, chat, payload):
             elif generating_since is None:
                 generating_since = now
             warning = progress.check(result, now)
+            if (sent and not snapshot_checked and phase == "awaiting_answer"
+                    and now - progress.changed >= BLANK_CHECK_AFTER
+                    and state.get("url") and result.get("url") == state["url"]):
+                snapshot_checked = True
+                snapshot = await snapshot_answer(state["url"])
+                if snapshot:
+                    result, phase, warning = snapshot, None, None
+                    update(recovered_from_snapshot=True)
             if warning:
                 if state["state"] != "stalled" or now >= next_check:
                     next_check = now + 30

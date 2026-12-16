@@ -285,6 +285,29 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(args[0][1]["marker"],"tag")
                 self.assertEqual(args[0][1]["prompt"],"")
 
+    async def test_blank_tab_checks_saved_turn_once_without_approval_or_resend(self):
+        link = jobs.HOME + "/abcdef123456"
+        blank = dict(url=link, phase="awaiting_answer", answer_chars=0)
+        for row in (dict(url=link,answer="saved"),dict(error="missing marker"),
+                    dict(url=link+"1",answer="wrong"),dict(failure="busy")):
+            ctx, first, probe = AsyncMock(), AsyncMock(), AsyncMock()
+            ctx.new_page.side_effect = [first,probe]
+            first.url, probe.url = jobs.HOME, link
+            first.evaluate.side_effect = [None,{},{"ok":True},blank,blank,blank,
+                                          dict(url=link,answer="original")]
+            probe.evaluate.side_effect = [None,{},dict(url=link),row]
+            with tempfile.TemporaryDirectory() as tmp, patch.object(jobs,"DIR",Path(tmp)), \
+                    patch.object(headless,"BLANK_CHECK_AFTER",0), patch.object(headless.asyncio,"sleep",new=AsyncMock()):
+                state = dict(job_id="f"*24,account="work")
+                await headless.ask(ctx,asyncio.Lock(),state,"e"*24,dict(url=jobs.HOME,marker="tag"))
+                self.assertEqual(state["answer"],"saved" if row.get("url")==link else "original")
+                args = [c.args[1] for c in probe.evaluate.await_args_list if len(c.args)>1]
+                self.assertEqual([op for op,_ in args],["prepare","read","read"])
+                self.assertTrue(args[0][1]["observeOnly"])
+                self.assertFalse(args[0][1]["continueApproval"])
+                self.assertEqual(args[0][1]["prompt"],"")
+                probe.close.assert_awaited_once()
+
     async def test_eco_reopens_bound_turn_without_resending(self):
         ctx = AsyncMock()
         first, second = AsyncMock(), AsyncMock()
