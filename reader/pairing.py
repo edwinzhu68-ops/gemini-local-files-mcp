@@ -41,12 +41,17 @@ class Pairing:
         self.resource = self.origin + "/mcp"
         self.redirects = set(settings["redirects"])
         self.task = settings.get("task") or ""
+        self.writer_only = settings.get("writer_only", False)
+        if type(self.writer_only) is not bool or (self.writer_only and not self.task):
+            raise ValueError("Dedicated writer requires an isolated task")
         self.work = None
         if self.task:
             from workbench import Task
             self.work = Task(self.task)
         identity = json.dumps([self.resource,sorted(self.redirects),self.task,
                                self.work.identity if self.work else None])
+        if self.writer_only:
+            identity += ":writer-only"
         self.db = Path(folder)/("oauth-"+self.digest(identity)[:24]+".sqlite")
         with closing(sqlite3.connect(self.db)) as db:
             db.execute("CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, expires REAL, data TEXT, PRIMARY KEY(kind,id))")
@@ -130,7 +135,8 @@ class Pairing:
             return RedirectResponse(construct_redirect_uri(str(params.redirect_uri),
                 code=code,state=params.state),status_code=303,
                 headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
-        return HTMLResponse("<h1>ProjectReader</h1>Only for a connection you started. "
+        name = "ProjectWriter" if self.writer_only else "ProjectReader"
+        return HTMLResponse(f"<h1>{name}</h1>Only for a connection you started. "
             "Approve this code on your own computer with <code>bridge.cmd approve "+
             info["code"]+"</code> within five minutes. Never approve a code sent by someone else."
             "<form method=post><button>Continue after local approval</button></form>",headers=headers)

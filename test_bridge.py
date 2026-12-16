@@ -14,13 +14,17 @@ import native
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_development_task_uses_visible_chrome(self):
-        with patch.object(jobs,"start",return_value={"job_id":"demo","state":"opening"}) as start:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs,"DIR",Path(tmp)), \
+                patch.object(jobs,"start",return_value={"job_id":"demo","state":"opening"}) as start:
             with self.assertRaises(ValueError):
                 await self.bridge.gemini_task(self.ctx,"../escape","check")
             start.assert_not_called()
             await self.bridge.gemini_task(self.ctx,"sample","check",wait_seconds=0)
             self.assertEqual(start.call_args.args[-1],"chrome")
             self.assertTrue(start.call_args.args[1].startswith("@ProjectReader 开发任务 sample。"))
+            (jobs.DIR/"separate-writer").touch()
+            await self.bridge.gemini_task(self.ctx,"sample","check",wait_seconds=0)
+            self.assertTrue(start.call_args.args[1].startswith("@ProjectWriter 开发任务 sample。"))
 
     def test_stopped_permission_check_survives_process_exit(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(jobs, "DIR", Path(tmp)), \

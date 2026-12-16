@@ -45,13 +45,15 @@
     await until(() => choices().some(level), "未找到思考等级");
     return choices().filter(e => enabled(e) && level(e));
   }
+  const appName = job => job.prompt.startsWith("@ProjectWriter 开发任务 ") ? "ProjectWriter" : "ProjectReader";
   const needsReader = job => job.prompt.startsWith("@ProjectReader 请只查项目 ") ||
-    job.prompt.startsWith("@ProjectReader 开发任务 ");
-  const readerChip = editor => {
+    job.prompt.startsWith("@ProjectReader 开发任务 ") || appName(job) === "ProjectWriter";
+  const readerChip = (editor,job) => {
     const chips = editor.querySelectorAll(".inline-chip [data-at-mention-chip][data-mention-tool-name]");
-    return chips.length === 1 && chips[0].innerText.trim() === "ProjectReader";
+    return chips.length === 1 && chips[0].innerText.trim() === appName(job);
   };
   async function attachReader(editor, job) {
+    const app = appName(job);
     document.execCommand("insertText", false, job.marker + " ");
     document.execCommand("insertText", false, "@");
     // The unfiltered menu can show only ten suggestions after reconnecting an app.
@@ -60,21 +62,21 @@
     check(job);
     if (field() !== editor || norm(editor.innerText) !== job.marker + " @")
       throw Error("打开工具菜单时草稿已变，未发送");
-    document.execCommand("insertText", false, "ProjectReader");
+    document.execCommand("insertText", false, app);
     const item = await until(() => {
       const matches = all('.at-mentions-v2-panel button[role="menuitem"]')
-        .filter(e => enabled(e) && e.innerText.trim() === "ProjectReader");
+        .filter(e => enabled(e) && e.innerText.trim() === app);
       return matches.length === 1 && matches[0];
-    }, "没有找到唯一的 ProjectReader，请检查当前账号的工具连接。未发送。", 10000);
+    }, "没有找到唯一的 " + app + "，请检查当前账号的工具连接。未发送。", 10000);
     check(job);
-    if (field() !== editor || norm(editor.innerText) !== job.marker + " @ProjectReader")
+    if (field() !== editor || norm(editor.innerText) !== job.marker + " @" + app)
       throw Error("选择工具时草稿已变，未发送");
     item.click();
-    await until(() => readerChip(editor), "未能确认 ProjectReader 工具标签，未发送");
+    await until(() => readerChip(editor,job), "未能确认 " + app + " 工具标签，未发送");
     check(job);
     if (field() !== editor || !editor.contains(getSelection()?.anchorNode))
       throw Error("工具选择后输入位置已变，未发送");
-    document.execCommand("insertText", false, job.prompt.slice("@ProjectReader".length));
+    document.execCommand("insertText", false, job.prompt.slice(app.length + 1));
   }
   async function prepare(job) {
     await until(() => field() && picker(), "请检查 Gemini 登录和模型菜单", 45000);
@@ -120,7 +122,7 @@
     if (needsReader(job)) await attachReader(editor, job);
     else document.execCommand("insertText", false, text);
     await until(submit, "请检查 Gemini 草稿和发送按钮");
-    return {model: wanted, effort: actual || null, levels: options.map(level), reader_selected: needsReader(job) && readerChip(editor)};
+    return {model: wanted, effort: actual || null, levels: options.map(level), reader_selected: needsReader(job) && readerChip(editor,job)};
   }
   const norm = s => s.replace(/\ufeff([^\ufeff\n]+)\ufeff/g, "@$1").replace(/\s+/g, " ").trim();
   // Consent is tied to one bridge turn and one configured ProjectReader project.
@@ -210,7 +212,7 @@
       if (q.includes(marker)) return true;
       if (!i || !/^(?:(?:你说|You said)\s*)?(允许|允许一次|始终允许|总是允许|拒绝|Allow|Allow once|Always allow|Allow always|Deny)(?:\s*\1)?$/i.test(q.trim())) return false;
       const cards = turns[i-1].querySelectorAll("model-response remy-confirmation-card-v2");
-      if (cards.length !== 1 || !/^ProjectReader(?:\s|Let Gemini use)/.test((cards[0].innerText || cards[0].textContent || "").trim())) return false;
+      if (cards.length !== 1 || !/^Project(?:Reader|Writer)(?:\s|Let Gemini use)/.test((cards[0].innerText || cards[0].textContent || "").trim())) return false;
       const buttons = [...cards[0].querySelectorAll(".button-group button")];
       if (![2,3].includes(buttons.length) || buttons.some(enabled)) return false;
       if (decisions) {
@@ -239,13 +241,13 @@
     const response = turn.querySelector("model-response,.model-response-text");
     const consent = el => {
       const text = el?.innerText || "";
-      if (!/ProjectReader/i.test(text) && !el?.querySelector?.("remy-confirmation-card-v2")) return false;
+      if (!/Project(?:Reader|Writer)/i.test(text) && !el?.querySelector?.("remy-confirmation-card-v2")) return false;
       const buttons = [...el.querySelectorAll('button,[role="button"]')].filter(b =>
         b.getClientRects().length && enabled(b) && !b.closest("user-query,.query-text,pre,code"));
       return buttons.some(b => once.test(label(b)) || always.test(label(b))) &&
         buttons.some(b => deny.test(label(b)));
     };
-    const card = text => /(?:Let Gemini use .{1,150} from ProjectReader|允许 Gemini 使用.{0,150}ProjectReader)/i.test(text)
+    const card = text => /(?:Let Gemini use .{1,150} from Project(?:Reader|Writer)|允许 Gemini 使用.{0,150}Project(?:Reader|Writer))/i.test(text)
       && /(?:拒绝|Deny|Reject|Decline)(?:\s+(?:始终允许|总是允许|允许一次|允许|Always allow|Allow always|Allow once|Allow)){1,2}\s*$/i.test(text);
     if (consent(response) || all('[role="dialog"],[role="alertdialog"]').some(consent) ||
         card(response?.innerText || "")) {
@@ -339,7 +341,7 @@
       if (op === "prepare") return await prepare(job);
       if (op === "send") {
         check(job);
-        if (needsReader(job) && !readerChip(field())) throw Error("ProjectReader 工具标签已丢失，未发送");
+        if (needsReader(job) && !readerChip(field(),job)) throw Error(appName(job) + " 工具标签已丢失，未发送");
         if (norm(field().innerText) !== norm(job.marker + " " + job.prompt) || !submit())
           throw Error("草稿与待发送内容不符，请检查标签页");
         submit().click();

@@ -18,7 +18,8 @@ def build(port, key, settings="local.json", log=None, pairing=None):
         project.active()
     # Each call sees one complete configuration, including an empty allowlist.
     scope = ContextVar("reader_scope")
-    server = FastMCP("ProjectReader", host="127.0.0.1", port=port,
+    writer_only = pairing and pairing.writer_only
+    server = FastMCP("ProjectWriter" if writer_only else "ProjectReader", host="127.0.0.1", port=port,
                      auth=pairing.settings() if pairing else None, auth_server_provider=pairing,
                      streamable_http_path="/mcp" if pairing else f"/{key}/mcp", stateless_http=True,
                      json_response=True, log_level="ERROR", max_request_body_size=32768)
@@ -27,6 +28,8 @@ def build(port, key, settings="local.json", log=None, pairing=None):
         if pairing.work:
             from workbench import attach
             attach(server,pairing.work)
+            if writer_only:
+                return server
 
     def tool(func):
         @wraps(func)

@@ -41,6 +41,12 @@
 
 更新后重连 gemini_chat 才能在工具列表中看到 gemini_task。这个入口使用装有扩展的可见 Chrome，开发工具卡需本人确认。也可在 Gemini 网页直接选 ProjectReader。串行操作同一个工作树，没有远程 shell、推送或合并接口。
 
+### 保留原来的只读连接
+
+想让读文件和写代码各用一个连接，可以在另一个目录单独安装一份 reader。原来的 ProjectReader 保持运行。在第二份 reader 里用空的 `local.json`（内容为 `{}`），创建开发任务，配置独立的域名、隧道和端口。在它的 `fixed.json` 里填写 `task` 并加上 `"writer_only": true`。完成 OAuth 配对后，确认 Gemini 里新连接名为 `ProjectWriter`，只列出七个任务工具。
+
+在桥目录新建空文件 `.runtime/separate-writer`，重新加载 Chrome 扩展。此时 `gemini_task` 只选 ProjectWriter，读文件仍选 ProjectReader。用报错检查是否选错连接，不要把开发任务发到同名的其他应用。移除空文件可恢复原来的单连接模式，撤销访问权限仍要在第二份 reader 中运行 `bridge.cmd revoke`。
+
 | 步骤 | 工具 |
 |---|---|
 | 确认任务和文件 | task_files、task_read |

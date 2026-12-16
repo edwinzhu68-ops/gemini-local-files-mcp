@@ -144,7 +144,8 @@ async def gemini_task(ctx: Context, task: str, prompt: str, model: Model = "carb
     import re
     if not re.fullmatch("[a-z][a-z0-9-]{0,39}",task) or not prompt.strip():
         raise ValueError("请指定本地已创建的开发任务和工作内容")
-    request = (f"@ProjectReader 开发任务 {task}。先调用 task_files，任务名不一致或工具不存在就停止。"
+    app = "ProjectWriter" if (jobs.DIR / "separate-writer").is_file() else "ProjectReader"
+    request = (f"@{app} 开发任务 {task}。先调用 task_files，任务名不一致或工具不存在就停止。"
                "仅用 task_read 和 task_edit 修改授权文件。调用 job_start 并用 job_status 查询，"
                "完成后用 task_export 交付报告和补丁。区分语法检查与实际测试，未通过不得报完成。"
                "返回交付编号、补丁哈希和残余风险。任务要求：" + prompt)

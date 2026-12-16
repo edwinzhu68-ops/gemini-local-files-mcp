@@ -8,20 +8,21 @@ const url = home + "/abcdef123456";
 const marker = "[Local-demo]";
 const source = name => fs.readFileSync(__dirname + "/extension/" + name + ".js", "utf8");
 
-test("project messages require a real, unique reader chip through submit", async () => {
-  const job = {marker, url, prompt:"@ProjectReader 请只查项目 demo，读文件"};
+for (const app of ["ProjectReader","ProjectWriter"])
+test(app+" requires the correct unique chip through submit", async () => {
+  const job = {marker, url, prompt:app==="ProjectReader" ? "@ProjectReader 请只查项目 demo，读文件" : "@ProjectWriter 开发任务 demo。修改"};
   let clicks = 0, chips = [];
   const visible = {getClientRects:()=>[1], getAttribute:()=>null};
   const editor = {...visible, innerText:"", contains:()=>true, querySelectorAll:()=>chips};
   const submit = {...visible, innerText:"发送", click:()=>clicks++};
-  const option = {...visible, innerText:"ProjectReader", click:()=>{
-    editor.innerText = marker + " \ufeffProjectReader\ufeff ";
-    chips = [{innerText:"ProjectReader"}];
+  const option = {...visible, innerText:app, click:()=>{
+    editor.innerText = marker + " \ufeff"+app+"\ufeff ";
+    chips = [{innerText:app}];
   }};
   const ctx = {location:new URL(url), getSelection:()=>({}), document:{
     execCommand:(_, flag, value)=>{editor.innerText+=value;},
     querySelectorAll:s=>s.includes("at-mentions") ?
-      (editor.innerText.endsWith("@ProjectReader") ? [option] : [{...visible,innerText:"Other"}]) :
+      (editor.innerText.endsWith("@"+app) ? [option] : [{...visible,innerText:"Other"}]) :
       s.includes("ql-editor") ? [editor] : [submit]
   }};
   vm.runInNewContext(source("page").replace("let observer = null;",
@@ -29,6 +30,8 @@ test("project messages require a real, unique reader chip through submit", async
   await ctx.attach(editor, job);
   assert.deepEqual((await ctx.geminiChat("send",job)).ok,true);
   chips.push({innerText:"ProjectReader"});
+  assert.match((await ctx.geminiChat("send",job)).error,/标签/);
+  chips = [{innerText:app==="ProjectReader" ? "ProjectWriter" : "ProjectReader"}];
   assert.match((await ctx.geminiChat("send",job)).error,/标签/);
   chips = [];
   editor.innerText = marker + " " + job.prompt;

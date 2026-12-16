@@ -46,7 +46,11 @@ class WorkbenchTests(unittest.TestCase):
                 cfg.write_text("{}")
                 reader = Pairing(spec,tmp)
                 self.assertIsNone(reader.work)
-                provider = Pairing(dict(spec,task=name),tmp)
+                with self.assertRaises(ValueError):
+                    Pairing(dict(spec,writer_only=True),tmp)
+                combined = Pairing(dict(spec,task=name),tmp)
+                provider = Pairing(dict(spec,task=name,writer_only=True),tmp)
+                self.assertNotEqual(combined.db,provider.db)
                 self.assertNotEqual(reader.db,provider.db)
                 task = provider.work
                 service = build(8787,"",cfg,pairing=provider)
@@ -69,6 +73,11 @@ class WorkbenchTests(unittest.TestCase):
                     self.assertEqual(request(token,"example.py",sha).status_code,401)
                 async def run():
                     tools = await service.list_tools()
+                    self.assertEqual(service.name,"ProjectWriter")
+                    self.assertEqual({t.name for t in tools},{"task_files","task_read","task_edit",
+                        "job_start","job_status","job_stop","task_export"})
+                    mixed = build(8787,"",cfg,pairing=combined)
+                    self.assertEqual(len(await mixed.list_tools()),14)
                     self.assertTrue({"job_start","task_edit","task_export"} <= {t.name for t in tools})
                     self.assertFalse(next(t for t in tools if t.name=="task_edit").annotations.readOnlyHint)
                     data = await service.call_tool("task_read",dict(path="example.py"))
