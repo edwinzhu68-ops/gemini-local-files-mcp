@@ -1,5 +1,6 @@
 import base64
 import hashlib
+from html import unescape
 import json
 from pathlib import Path
 import re
@@ -43,7 +44,11 @@ class TestPairing(unittest.TestCase):
                 local = re.search("approve ([0-9a-f]{12})",page.text)[1]
                 self.assertEqual(c.post(path).status_code,200)
                 Pairing(fixed_config(conf),root).approve(local)
-                dest = c.post(path).headers["location"]
+                complete = c.post(path)
+                self.assertEqual(complete.status_code,200)
+                self.assertIn("form-action 'self'",complete.headers["content-security-policy"])
+                dest = unescape(re.search(r'content="0;url=([^"]+)"',complete.text)[1])
+                self.assertEqual(parse_qs(urlsplit(dest).query)["state"],["abc"])
                 self.assertTrue(dest.startswith(callback+"?"))
                 self.assertEqual(c.post(path).status_code,404)
                 code = parse_qs(urlsplit(dest).query)["code"][0]

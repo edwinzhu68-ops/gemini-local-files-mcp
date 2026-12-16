@@ -1,6 +1,7 @@
 """Single-owner OAuth provider for the MCP SDK. Local approval, never a web password."""
 from contextlib import closing
 import hashlib
+from html import escape
 import json
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ from mcp.server.auth.provider import (AccessToken, AuthorizationCode, Authorizat
     AuthorizeError, RefreshToken, RegistrationError, TokenError, construct_redirect_uri)
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.responses import HTMLResponse
 
 
 def fixed_config(path="fixed.json"):
@@ -132,9 +133,12 @@ class Pairing:
                 scopes=["project"],resource=self.resource,code_challenge=params.code_challenge,
                 redirect_uri=str(params.redirect_uri),
                 redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly),90)
-            return RedirectResponse(construct_redirect_uri(str(params.redirect_uri),
-                code=code,state=params.state),status_code=303,
-                headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+            # Chromium applies form-action to cross-origin 303 redirects too.
+            # Finish the local POST before navigating to the approved callback.
+            dest = escape(construct_redirect_uri(str(params.redirect_uri),
+                code=code,state=params.state), quote=True)
+            return HTMLResponse(f'<meta http-equiv="refresh" content="0;url={dest}">'
+                                f'<a href="{dest}">Return to client</a>',headers=headers)
         name = "ProjectWriter" if self.writer_only else "ProjectReader"
         return HTMLResponse(f"<h1>{name}</h1>Only for a connection you started. "
             "Approve this code on your own computer with <code>bridge.cmd approve "+
