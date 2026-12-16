@@ -194,6 +194,10 @@ def classified(info):
 
 
 def reader_warning(reply):
+    if re.search(r"HTTP(?:/\d(?:\.\d)?)?\s*[:：]?\s*502\b|502 Bad Gateway", reply, re.I):
+        return READER_OFFLINE
+    if re.search(r"DEADLINE_EXCEEDED|(?:读取|调用|请求).{0,48}超时.{0,32}(?:无|未)返回", reply, re.I):
+        return "Gemini 报告工具调用超时，请核对本轮实际读到的文件。"
     if re.search(r"(?:HTTP(?:/\d(?:\.\d)?)?\s*[:：]?\s*530\b|530 Unknown Status|"
                  r"Cloudflare Tunnel.{0,16}源站不可达)", reply, re.I):
         return READER_OFFLINE
@@ -205,7 +209,7 @@ def reader_warning(reply):
     ):
         return READER_MISSING
     if re.search(r"(?:实际(?:成功)?读取(?:的)?文件数(?:为|[：:])\s*0(?!\d)|"
-                 r"(?:实际读到|实际读取|已读)(?:的)?文件[：:]\s*无|未(?:成功)?读取到任何文件)", reply):
+                 r"(?:实际读到|实际读取|已读)(?:的)?(?:文件|结果)[：:]\s*无|未(?:成功)?读取到任何文件)", reply):
         return "Gemini 报告未读取到文件，本轮不能作为复审结果。"
     if re.search(r"(?:远端服务|服务端|HTTP).{0,18}503|工具调用次数上限|未能继续读取", reply, re.I):
         return "Gemini 报告读取受限，请核对实际读过的文件和未覆盖范围。"

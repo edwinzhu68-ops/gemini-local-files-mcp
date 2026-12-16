@@ -4,6 +4,8 @@
 
 ## 先确认 Gemini 能读文件
 
+同一项目要看多个文件或多处代码时，可以让 Gemini 调用 `read_files`，例如 `ranges="src/A.cs:1:300|src/B.cs:50:120"`。每段依次写相对路径、起始行和行数。返回的 `remaining` 非空时用它继续读。旧版只有 `read_file` 时逐段读。
+
 1. 调用 `gemini_status`。查看 `projects` 和 `project_scope`，不要仅因 `reader/local.json` 不存在就断言没有配置。旧安装可以在根目录的 `.runtime/reader-path.txt` 指定已有 ProjectReader 的安装目录。保留运行中的配置与链接。连接状态只反映 Chrome 扩展。
 2. 首次安装先获取仓库，按 [reader/README.md](reader/README.md) 在 reader 目录执行 `bridge.cmd setup`。让用户通过 `configure.cmd` 选择文件夹、扩展名并预览范围。解释链接持有人可读取该范围和相关历史。得到用户对共享范围的确认后才运行 `share.cmd`。由用户亲自把私密链接粘贴到 Gemini 开发者模式，连接命名为 ProjectReader。不要打印、索取或转发链接。
 3. 若只使用 Gemini 网页，直接在网页提问。需要 Claude 或 Codex 调用时再装对话桥。验收时选一个用户允许的测试文件，给 `gemini_new_chat` 传入 `{"project":"game","prompt":"请实际读取说明.txt第一行，逐字返回"}`，替换项目名、文件名。不要把预期答案放进问题。用 `bridge.cmd status` 核对相应项目的 read_file 调用，比较原文。

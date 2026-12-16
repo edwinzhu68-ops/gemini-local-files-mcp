@@ -129,6 +129,7 @@
     ["list_projects", []], ["find_files", ["project","keyword","offset","worktree"]],
     ["search_text", ["project","keyword","offset","worktree"]],
     ["read_file", ["project","path","start","count"]],
+    ["read_files", ["project","ranges"]],
     ["git_history", ["project","path","count"]],
     ["git_diff", ["project","path","base","target","start"]]
   ]);
@@ -154,8 +155,17 @@
     }
     if (name === "list_projects") return true;
     if (args.project !== policy.project) return false;
+    if (name === "read_files") {
+      const ranges = (args.ranges || "").split("|");
+      return ranges.length <= 8 && ranges.every(spec => {
+        const match = spec.trim().match(/^([^:]+):[1-9][0-9]{0,6}:([1-9][0-9]{0,3})$/);
+        return match && Number(match[2]) <= 1000 && allowedPath(match[1], policy);
+      });
+    }
     if (!args.path) return name !== "read_file" && name !== "git_diff";
-    const p = args.path;
+    return allowedPath(args.path, policy);
+  }
+  function allowedPath(p, policy) {
     if (/[\\:*?"<>|]/.test(p) || p.split("/").some(part => !part || part.startsWith(".") || /[. ]$/.test(part))) return false;
     return policy.files.includes(p) || Object.entries(policy.folders).some(([folder, exts]) =>
       (folder === "." || p.startsWith(folder + "/")) && exts.some(ext => p.toLowerCase().endsWith(ext)));

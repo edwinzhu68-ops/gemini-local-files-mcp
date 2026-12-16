@@ -261,7 +261,9 @@ class BridgeTests(unittest.TestCase):
 
     def test_tunnel_failures_block_reviews_without_a_followup(self):
         for message in ("未挂载 ProjectReader，后端 HTTP 530", "Server error '530 Unknown Status'",
-                        "Cloudflare Tunnel 源站不可达", "实际成功读取的文件数为 0 个"):
+                        "Cloudflare Tunnel 源站不可达", "实际成功读取的文件数为 0 个",
+                        "请求超时 DEADLINE_EXCEEDED，未返回任何文件内容",
+                        "本次实际读取结果：无（0 个文件）", "502 Bad Gateway", "HTTP 502 未挂载 ProjectReader"):
             row = jobs.classified(dict(state="finished", reader_selected=True,
                                        answer=message+" https://demo.trycloudflare.com/private/mcp"))
             self.assertTrue(row["review_blocked"])

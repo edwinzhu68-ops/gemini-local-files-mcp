@@ -31,8 +31,11 @@ def linked(path):
     return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def excerpt(rows, start, count, budget=14000):
-    if not 1 <= start <= max(len(rows),1) or not 1 <= count <= 150:
+READ_BUDGET = 48000
+
+
+def excerpt(rows, start, count, budget=READ_BUDGET):
+    if not 1 <= start <= max(len(rows),1) or not 1 <= count <= 1000:
         raise ValueError("Invalid line range")
     output = []
     for line in rows[start-1:start-1+count]:
@@ -154,26 +157,29 @@ class Project:
     def path(self, name):
         # Match the actual spelling, never a Windows short name or a pathspec.
         relative(name)
-        if self.repo:
-            for folder, exts in self.allowed_folders(name.split("/")[0]):
-                if not name.startswith(folder + "/") or Path(name).suffix.lower() not in exts:
-                    continue
-                parts = name[len(folder)+1:].split("/")
-                if any(part.lower() in SKIP_DIRS for part in parts[:-1]):
-                    continue
-                parent = self.checked(folder)
-                for part in parts:
-                    if part not in os.listdir(parent):
-                        raise ValueError("File outside configured scope")
-                    parent = parent / part
-                    if linked(parent):
-                        raise ValueError("Links are not allowed")
-                if parent.is_file() and parent.lstat().st_nlink == 1:
-                    return self.checked(name)
-            raise ValueError("File outside configured scope")
-        if name not in self.names():
-            raise ValueError("File outside configured scope")
-        return self.checked(name)
+        if name in self.files:
+            path = self.checked(name)
+            if not path.is_file() or path.lstat().st_nlink != 1:
+                raise ValueError("Expected a regular file without hard links")
+            return path
+        for folder, exts in self.allowed_folders(name.split("/")[0]):
+            prefix = "" if folder == "." else folder + "/"
+            if not name.startswith(prefix) or Path(name).suffix.lower() not in exts:
+                continue
+            parts = name[len(prefix):].split("/")
+            if any(part.lower() in SKIP_DIRS for part in parts[:-1]):
+                continue
+            parent = self.folder(folder)
+            for part in parts:
+                if part not in os.listdir(parent):
+                    raise ValueError("File outside configured scope")
+                parent = parent / part
+                if linked(parent):
+                    raise ValueError("Links are not allowed")
+            if (parent != Path(__file__).parent/"local.json" and parent.is_file()
+                    and parent.lstat().st_nlink == 1):
+                return self.checked(name)
+        raise ValueError("File outside configured scope")
 
     def lines(self, name, indexed=False):
         path = self.checked(name) if indexed else self.path(name)
@@ -183,6 +189,38 @@ class Project:
                 raise ValueError("Not a small regular file")
             data = stream.read(LIMIT+1)
         return decode(data)
+
+    def read_ranges(self, ranges):
+        parts = ranges.split("|")
+        if not 1 <= len(parts) <= 8:
+            raise ValueError("Expected 1 to 8 ranges")
+        requested = []
+        for spec in parts:
+            name, start, count = spec.strip().split(":")
+            if not re.fullmatch(r"[1-9][0-9]{0,6}", start) or not re.fullmatch(r"[1-9][0-9]{0,3}", count) or int(count)>1000:
+                raise ValueError("Invalid range")
+            requested.append((relative(name), int(start), int(count)))
+        # Validate every path, including any deferred by the response budget.
+        for name in dict.fromkeys(item[0] for item in requested):
+            self.path(name)
+        budget = READ_BUDGET
+        results = []
+        remaining = []
+        last_name = None
+        for index, (name, start, count) in enumerate(requested):
+            if budget < 3100:
+                remaining.extend(parts[index:])
+                break
+            if name != last_name:
+                rows = self.lines(name, indexed=True)
+                last_name = name
+            section = excerpt(rows, start, count, budget)
+            results.append(dict(section, path=name))
+            budget -= sum(len(line)+1 for line in section["lines"])
+            left = count-len(section["lines"])
+            if left and section["next_line"]:
+                remaining.append(f"{name}:{section['next_line']}:{left}")
+        return {"sections":results, "remaining":"|".join(remaining)}
 
     def search(self, term, content=False, offset=0, worktree=None):
         if self.repo and worktree is None:
@@ -277,7 +315,7 @@ class Project:
         if max(len(old),len(new))>40000:
             raise ValueError("Too many lines for comparison")
         rows = list(difflib.unified_diff(old,new,base,target,lineterm=""))
-        return excerpt(rows,start,150)
+        return excerpt(rows,start,150,14000)
 
 
 def decode(data):

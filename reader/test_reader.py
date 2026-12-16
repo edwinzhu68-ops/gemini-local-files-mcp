@@ -134,6 +134,37 @@ class ReaderTests(unittest.TestCase):
         with patch("configure.RUN", self.root):
             asyncio.run(check())
 
+    def test_direct_read(self):
+        project = Project(self.root, folders={".":[".cs"]})
+        (self.root/"Temp").mkdir()
+        (self.root/"Temp"/"skip.cs").write_text("private")
+        with patch.object(project, "names", side_effect=AssertionError):
+            self.assertEqual(project.lines("Assets/Scripts/Sample.cs")[0], "alpha")
+            with self.assertRaises(ValueError):
+                project.lines("Temp/skip.cs")
+        self.assertEqual(len(excerpt(["a"]*1001,1,1000)["lines"]),1000)
+        with self.assertRaises(ValueError):
+            excerpt(["a"]*1001,1,1001)
+
+    def test_batch_ranges(self):
+        name = "Assets/Scripts/Sample.cs"
+        other = "Assets/Scripts/More.cs"
+        lines = [str(i)+"x"*90 for i in range(1000)]
+        (self.root/other).write_text("\n".join(lines),encoding="utf8")
+        query = f"{name}:2:1|{other}:1:1000|{name}:1:2"
+        output = []
+        while query:
+            data = self.project.read_ranges(query)
+            self.assertTrue(data["sections"])
+            output.extend(l for part in data["sections"] for l in part["lines"])
+            query = data["remaining"]
+            self.assertLessEqual(len(output),1003)
+        self.assertEqual(output,["beta"]+lines+["alpha","beta"])
+        for bad in ("outside.cs:1:2","Assets/Scripts/private.txt:1:1","../x.cs:1:1",
+                    name+":0:3",name+":1:1001","|".join([name+":1:1"]*8)):
+            with self.assertRaises(ValueError):
+                self.project.read_ranges(name+":1:1|"+bad)
+
     def test_tools(self):
         cfg=self.root/"test.json"
         cfg.write_text(json.dumps({"demo":self.item}))
@@ -141,10 +172,12 @@ class ReaderTests(unittest.TestCase):
         async def check():
             tools=await service.list_tools()
             self.assertEqual({t.name for t in tools},{"list_projects","read_file","find_files",
-                                                    "search_text","git_history","git_diff"})
+                                                    "read_files","search_text","git_history","git_diff"})
             self.assertTrue(all(t.annotations.readOnlyHint for t in tools))
             result=await service.call_tool("read_file",{"project":"demo","path":"Assets/Scripts/Sample.cs"})
             self.assertEqual(json.loads(result[0].text)["lines"][1],"beta")
+            result=await service.call_tool("read_files",{"project":"demo","ranges":"Assets/Scripts/Sample.cs:2:1"})
+            self.assertEqual(json.loads(result[0].text)["sections"][0]["lines"],["beta"])
         asyncio.run(check())
 
 

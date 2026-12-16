@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Back to the project](../README.en.md)
 
-ProjectReader provides six read-only MCP tools. It can list configured projects, find files, search text, read lines, list relevant Git commits and compare one file across revisions. It has no file editing or command execution tool.
+ProjectReader provides seven read-only MCP tools. It can list configured projects, find files, search text, read one or multiple ranges, list relevant Git commits and compare one file across revisions. It has no file editing or command execution tool.
 
 ## Before you share
 
@@ -25,7 +25,7 @@ ProjectReader provides six read-only MCP tools. It can list configured projects,
 
 Choose the project root if you need Git. For a regular folder, enter file extensions separated by spaces, such as `.py .md`. Unity projects may have scripts and a version file selected automatically. Use **添加目录** (Add folder) or **移除所选范围** (Remove selection) and review the preview before saving. Folder selections include subfolders.
 
-Files must be UTF-8 text, up to 4 MB. Each read returns up to 150 lines. Searches return 20 matches per page. Use the returned continuation position for more. A configured Git branch must match the current checkout. Recheck the scope after switching branches.
+Files must be UTF-8 text, up to 4 MB. Use read_file for 500 lines by default or up to 1000 per request. Use read_files with ranges such as `src/A.cs:1:300|src/B.cs:50:120` for up to eight ranges in one project. Each range specifies a path, first line and count. The ranges share a 48000-character text budget. Pass any nonempty remaining value as ranges to continue. Lines over 3000 characters are marked as truncated. Searches return 20 matches per page. A configured Git branch must match the current checkout. Recheck the scope after switching branches.
 
 For branch reviews, set a project's `root` to the parent of your linked Git worktrees and `worktree_repo` to the trusted repository. Folder rules apply inside each directly nested registered worktree, including future ones. Check `list_projects` for worktree names, supply `worktree` when searching, and prefix read paths with the worktree name. For exported reviews you can share a separate folder with `".": [".md", ".diff"]` in `folders` and `"git_access": false`. Check for secrets before sharing diffs. See the [example configuration](README.md#工具与限制).
 
