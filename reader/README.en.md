@@ -6,6 +6,8 @@ ProjectReader provides seven read-only MCP tools. It can list configured project
 
 ## Before you share
 
+For slow text searches, keep the query unchanged and pass next_cursor (default 0) and next_offset as cursor and offset until next_offset is null. Zero means continue. An empty partial page is inconclusive. Restart the search if the file list changes.
+
 - Check that [Gemini developer mode](https://gemini.google.com/devmode?hl=en) offers **Create new** for your account. Availability varies by region and account. See [Google's help page](https://support.google.com/gemini/answer/17209137?hl=en).
 - Gemini needs an HTTPS endpoint. This setup uses a temporary Cloudflare tunnel. **Anyone with the complete URL can read the same shared files and relevant Git history.** There is no separate Google account check. All projects use the same link.
 - Share only files you have permission to send to Google. Git history can expose deleted text and commit titles. Avoid secrets, customer information, real save files and sensitive repositories. Keep the tool outside your own shared folders.
@@ -25,7 +27,7 @@ ProjectReader provides seven read-only MCP tools. It can list configured project
 
 Choose the project root if you need Git. For a regular folder, enter file extensions separated by spaces, such as `.py .md`. Unity projects may have scripts and a version file selected automatically. Use **添加目录** (Add folder) or **移除所选范围** (Remove selection) and review the preview before saving. Folder selections include subfolders.
 
-Files must be UTF-8 text, up to 4 MB. Use read_file for 500 lines by default or up to 1000 per request. Use read_files with ranges such as `src/A.cs:1:300|src/B.cs:50:120` for up to eight ranges in one project. Each range specifies a path, first line and count. The ranges share a 48000-character text budget. Pass any nonempty remaining value as ranges to continue. Lines over 3000 characters are marked as truncated. Searches return 20 matches per page. A configured Git branch must match the current checkout. Recheck the scope after switching branches.
+Files must be UTF-8 text, up to 4 MB. Use read_file for 500 lines by default or up to 1000 per request. Use read_files with up to eight inclusive ranges such as `src/A.cs:1-300|src/B.cs:1805-1850`. Legacy `src/B.cs:1805:46` still means 46 lines starting at line 1805. The ranges share a 48000-character text budget. Pass any nonempty remaining value as ranges to continue. Lines over 3000 characters are marked as truncated. Searches return 20 matches per page. Set `directory="src/core"` on find_files or search_text to limit the search to that subtree. Supply the worktree name separately. A configured Git branch must match the current checkout. Recheck the scope after switching branches.
 
 For branch reviews, set a project's `root` to the parent of your linked Git worktrees and `worktree_repo` to the trusted repository. Folder rules apply inside each directly nested registered worktree, including future ones. Check `list_projects` for worktree names, supply `worktree` when searching, and prefix read paths with the worktree name. For exported reviews you can share a separate folder with `".": [".md", ".diff"]` in `folders` and `"git_access": false`. Check for secrets before sharing diffs. See the [example configuration](README.md#工具与限制).
 

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tkinter as tk
@@ -146,6 +147,41 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             excerpt(["a"]*1001,1,1001)
 
+    def test_inclusive_and_legacy(self):
+        name = "Assets/Scripts/Sample.cs"
+        (self.root/name).write_text("\n".join(map(str, range(1,1901))))
+        spans = self.project.read_ranges(f"{name}:620-660|{name}:1805-1850|{name}:5:6")
+        self.assertEqual([len(s["lines"]) for s in spans["sections"]], [41,46,6])
+        self.assertEqual(spans["sections"][1]["lines"][-1],"1850")
+        for bad in ("1805:1850","1850-1805","1-1001","0-12"):
+            with self.assertRaises(ValueError):
+                self.project.read_ranges(name+":"+bad)
+
+    def test_slow_search_resumes_without_duplicate_hits(self):
+        (self.src/"Z.cs").write_text("beta\n" * 25)
+        with patch("projects.time.monotonic", side_effect=[0,9]):
+            first = self.project.search("beta",True,offset=2)
+        self.assertTrue(first["partial"])
+        self.assertFalse(first["matches"])
+        self.assertEqual(first["next_offset"],1)
+        second = self.project.search("beta",True,offset=first["next_offset"],cursor=first["next_cursor"])
+        last = self.project.search("beta",True,offset=second["next_offset"],cursor=second["next_cursor"])
+        self.assertEqual([m["line"] for m in second["matches"]+last["matches"]],list(range(2,26)))
+        self.assertIsNone(last["next_offset"])
+
+    def test_directory_search(self):
+        for folder in ("UI","UI2","Temp"):
+            (self.src/folder).mkdir()
+            (self.src/folder/"View.cs").write_text("alpha")
+        with patch.object(self.project,"lines", wraps=self.project.lines) as lines:
+            result=self.project.search("alpha",True,directory="Assets/Scripts/UI")
+            self.assertEqual([m["path"] for m in result["matches"]],["Assets/Scripts/UI/View.cs"])
+            self.assertEqual(lines.call_count,1)
+        self.assertEqual(self.project.names(directory="Assets/Scripts/Temp"),[])
+        self.assertNotIn("hidden.cs", self.project.names(directory="Assets"))
+        with self.assertRaises(ValueError):
+            self.project.search("alpha",True,directory="Assets/../Scripts")
+
     def test_batch_ranges(self):
         name = "Assets/Scripts/Sample.cs"
         other = "Assets/Scripts/More.cs"
@@ -164,6 +200,29 @@ class ReaderTests(unittest.TestCase):
                     name+":0:3",name+":1:1001","|".join([name+":1:1"]*8)):
             with self.assertRaises(ValueError):
                 self.project.read_ranges(name+":1:1|"+bad)
+
+    def test_search_does_not_block_direct_reads(self):
+        cfg = self.root/"test.json"
+        cfg.write_text(json.dumps({"demo":self.item}))
+        server = build(3001,"test",cfg)
+        entered, release = threading.Event(), threading.Event()
+        def slow(*args):
+            entered.set()
+            if not release.wait(10):
+                raise RuntimeError("direct read was blocked")
+            return {"matches":[]}
+        async def check():
+            with patch.object(Project, "search", slow):
+                task = asyncio.create_task(server.call_tool("search_text",{"project":"demo","keyword":"alpha"}))
+                try:
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+                    result = await server.call_tool("read_file",{"project":"demo","path":"Assets/Scripts/Sample.cs"})
+                    self.assertEqual(json.loads(result[0].text)["lines"][0], "alpha")
+                    self.assertFalse(task.done())
+                finally:
+                    release.set()
+                    await task
+        asyncio.run(check())
 
     def test_tools(self):
         cfg=self.root/"test.json"

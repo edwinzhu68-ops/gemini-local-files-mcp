@@ -51,7 +51,10 @@ def project_prompt(prompt, project):
         raise ValueError("请提供要检查的问题")
     return (
         f"@ProjectReader 请只查项目 {project}，用工具实际读取相关文件，必要时搜索、分段读取。"
-        "读不到的部分在结尾列出。审查代码时注明文件路径和行号。任务：" + prompt
+        "按工具说明读多段，新版用路径:起始行-结束行，旧版路径:起始行:行数。每段限1000行。"
+        "搜索支持 directory 时尽量限定目录。partial 表示未搜完，按 next_cursor 和 next_offset 续查。"
+        "审查时引用路径和行号。没读到关键定义或调用方的结论只能列为待核实，不能定级或断言功能不存在。"
+        "读不到的部分在结尾列出。任务：" + prompt
     )
 
 

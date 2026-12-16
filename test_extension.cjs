@@ -45,6 +45,11 @@ test("only a matching native ProjectReader card gets one click", async () => {
   const text = (tool,args) => 'ProjectReader\nLet Gemini use "'+tool+'" from ProjectReader\nTool: '+tool+'\n'+args+'\n拒绝\n允许';
   const project = "project: demo";
   assert.ok(local.permitted(text("read files",project+"\nranges: Data/x.json:1:500|Version.txt:2:1000"),policy));
+  assert.ok(local.permitted(text("read files",project+"\nranges: Data/x.json:620-660|Version.txt:1805-1850"),policy));
+  for (const span of ["1805:1850","1850-1805","1-1001","0-12"])
+    assert.equal(local.permitted(text("read files",project+"\nranges: Version.txt:"+span),policy),false);
+  assert.ok(local.permitted(text("search text",project+"\ndirectory: Data"),policy));
+  assert.equal(local.permitted(text("search text",project+"\ndirectory: ../Data"),policy),false);
   for (const bad of ["Data/../oops.json:1:2","Keys.txt:1:1","Data/x.json:0:1","Version.txt:1:1001",
                      "Version.txt:1:1|".repeat(8)+"Version.txt:1:1"]) {
     assert.equal(local.permitted(text("read files",project+"\nranges: Data/x.json:1:2|"+bad),policy),false);
@@ -62,6 +67,11 @@ test("only a matching native ProjectReader card gets one click", async () => {
     {...visible,getAttribute:()=>"拒绝",click:()=>assert.fail()},
     {...visible,getAttribute:()=>"允许",click:()=>clicked++}]};
   const response={querySelectorAll:()=>[card]};
+  const malformed = {...card,innerText:text("read files",project+"\nranges: Version.txt:1805:1850")};
+  const issue = {};
+  assert.equal(local.approve({querySelectorAll:()=>[malformed]},{marker:"tag"},issue),false);
+  assert.equal(issue.invalidRange,true);
+  assert.equal(clicked,0);
   assert.equal(local.approve(response,{marker:"other"}),false);
   assert.equal(local.approve({querySelectorAll:()=>[card,card]},{marker:"tag"}),false);
   assert.equal(local.approve(response,{marker:"tag"}),true);

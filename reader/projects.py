@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 import subprocess
+import time
 
 LIMIT = 4_000_000
 SKIP_DIRS = {"node_modules","library","temp","obj","__pycache__"}
@@ -140,10 +141,24 @@ class Project:
                 except (OSError, ValueError):
                     continue
 
-    def names(self, tree=None):
-        found = set(self.files)
+    def names(self, tree=None, directory=""):
+        # Prune from authorized roots. Never use an untrusted path as a walk root.
+        prefix = relative(directory) + "/" if directory else ""
+        if prefix and tree:
+            prefix = tree + "/" + prefix
+        found = {name for name in self.files if name.startswith(prefix)}
         for folder, exts in self.allowed_folders(tree):
+            root = "" if folder == "." else folder + "/"
+            if not (prefix.startswith(root) or root.startswith(prefix)):
+                continue
             for base, dirs, files in os.walk(self.folder(folder)):
+                if prefix:
+                    here = Path(base).relative_to(self.root).as_posix()
+                    here = "" if here == "." else here + "/"
+                    if not here.startswith(prefix):
+                        dirs[:] = [d for d in dirs if prefix.startswith(here+d+"/")
+                                   and d.lower() not in SKIP_DIRS and not linked(Path(base,d))]
+                        continue
                 dirs[:] = [d for d in dirs if not d.startswith(".") and
                            d.lower() not in SKIP_DIRS
                            and not linked(Path(base,d))]
@@ -196,10 +211,15 @@ class Project:
             raise ValueError("Expected 1 to 8 ranges")
         requested = []
         for spec in parts:
-            name, start, count = spec.strip().split(":")
-            if not re.fullmatch(r"[1-9][0-9]{0,6}", start) or not re.fullmatch(r"[1-9][0-9]{0,3}", count) or int(count)>1000:
+            name, span = spec.strip().split(":", 1)
+            match = re.fullmatch(r"([1-9][0-9]{0,6})([-:])([1-9][0-9]{0,6})", span)
+            if not match:
                 raise ValueError("Invalid range")
-            requested.append((relative(name), int(start), int(count)))
+            start, value = int(match[1]), int(match[3])
+            count = value-start+1 if match[2] == "-" else value
+            if not 1 <= count <= 1000:
+                raise ValueError("Invalid range")
+            requested.append((relative(name), start, count))
         # Validate every path, including any deferred by the response budget.
         for name in dict.fromkeys(item[0] for item in requested):
             self.path(name)
@@ -222,7 +242,7 @@ class Project:
                 remaining.append(f"{name}:{section['next_line']}:{left}")
         return {"sections":results, "remaining":"|".join(remaining)}
 
-    def search(self, term, content=False, offset=0, worktree=None):
+    def search(self, term, content=False, offset=0, worktree=None, directory="", cursor=0):
         if self.repo and worktree is None:
             raise ValueError("Select a worktree from list_projects")
         if worktree is not None and (not self.repo or "/" in relative(worktree)):
@@ -230,8 +250,19 @@ class Project:
         term = term.strip().casefold()
         if (not term and content) or len(term)>128 or not 0<=offset<=100000:
             raise ValueError("Invalid search")
+        if cursor < 0 or (cursor and not content):
+            raise ValueError("Invalid search cursor")
         hits, skipped, seen = [], 0, 0
-        for name in self.names(worktree):
+        deadline = time.monotonic() + 7
+        for index, name in enumerate(self.names(worktree, directory)):
+            if index < cursor:
+                continue
+            # Resume at a file boundary. Never carry file contents or permissions
+            # across calls. An empty partial page does not mean "not found".
+            if content and index > cursor and time.monotonic() >= deadline:
+                return {"matches":hits, "next_cursor":index, "next_offset":max(0,offset-seen),
+                        "partial":True, "skipped":skipped,
+                        "continue":"Repeat with cursor=next_cursor and offset=next_offset. Search incomplete."}
             if not content:
                 rows = [name]
             else:
@@ -247,7 +278,10 @@ class Project:
                 if seen <= offset:
                     continue
                 if len(hits)==20:
-                    return {"matches": hits,"next_offset": offset+20,"skipped": skipped}
+                    page = {"matches": hits,"next_offset": offset+20,"skipped": skipped}
+                    if cursor:
+                        page["next_cursor"] = cursor
+                    return page
                 hit = {"path": name}
                 if content:
                     hit.update(line=i, text=line[:240])

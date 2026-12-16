@@ -210,6 +210,8 @@ class BridgeTests(unittest.TestCase):
             self.assertFalse(row["possible_refusal"])
             self.assertFalse(jobs.needs_reader_followup(row))
         self.assertNotIn("reader_warning", jobs.answer_fields("工具调用次数未达到上限"))
+        self.assertTrue(jobs.answer_fields("全文搜索超时未返回结果")["review_blocked"])
+        self.assertNotIn("review_blocked", jobs.answer_fields("传送阵超时兜底"))
         self.assertNotIn("reader_warning", jobs.answer_fields("第503行"))
         self.assertTrue(jobs.declined("上文分析到这里。我只是一个语言模型。"))
         self.assertFalse(jobs.declined("白鹭 43"))

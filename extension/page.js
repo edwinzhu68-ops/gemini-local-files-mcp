@@ -126,8 +126,8 @@
   let grant, grantedMarker;
   const approved = new WeakMap();
   const tools = new Map([
-    ["list_projects", []], ["find_files", ["project","keyword","offset","worktree"]],
-    ["search_text", ["project","keyword","offset","worktree"]],
+    ["list_projects", []], ["find_files", ["project","keyword","offset","worktree","directory"]],
+    ["search_text", ["project","keyword","offset","worktree","directory","cursor"]],
     ["read_file", ["project","path","start","count"]],
     ["read_files", ["project","ranges"]],
     ["git_history", ["project","path","count"]],
@@ -136,7 +136,7 @@
   const once = /^(允许|允许一次|Allow|Allow once)$/i;
   const always = /^(始终允许|总是允许|Always allow|Allow always)$/i;
   const deny = /^(拒绝|Deny|Reject|Decline)$/i;
-  function permitted(text, policy) {
+  function permitted(text, policy, issue = {}) {
     const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     if (lines.shift() !== "ProjectReader") return false;
     const title = lines.shift()?.match(/^Let Gemini use "([a-z_ ]+)" from ProjectReader$/i);
@@ -155,11 +155,20 @@
     }
     if (name === "list_projects") return true;
     if (args.project !== policy.project) return false;
+    if (args.directory && (/[\\:*?"<>|]/.test(args.directory) ||
+        args.directory.split("/").some(part => !part || part.startsWith(".") || /[. ]$/.test(part)))) return false;
     if (name === "read_files") {
       const ranges = (args.ranges || "").split("|");
       return ranges.length <= 8 && ranges.every(spec => {
-        const match = spec.trim().match(/^([^:]+):[1-9][0-9]{0,6}:([1-9][0-9]{0,3})$/);
-        return match && Number(match[2]) <= 1000 && allowedPath(match[1], policy);
+        const match = spec.trim().match(/^([^:]+):([1-9][0-9]{0,6})([-:])([1-9][0-9]{0,6})$/);
+        if (!match) return false;
+        const count = match[3] === "-" ? Number(match[4])-Number(match[2])+1 : Number(match[4]);
+        if (!allowedPath(match[1], policy)) return false;
+        if (count < 1 || count > 1000) {
+          issue.invalidRange = true;
+          return false;
+        }
+        return true;
       });
     }
     if (!args.path) return name !== "read_file" && name !== "git_diff";
@@ -170,11 +179,11 @@
     return policy.files.includes(p) || Object.entries(policy.folders).some(([folder, exts]) =>
       (folder === "." || p.startsWith(folder + "/")) && exts.some(ext => p.toLowerCase().endsWith(ext)));
   }
-  function approve(response, job) {
+  function approve(response, job, issue) {
     if (!grant || job.marker !== grantedMarker || !response || location.origin !== "https://gemini.google.com") return false;
     const cards = [...response.querySelectorAll("response-element.no-md > action-card > .container > remy-confirmation-card-v2")]
       .filter(c => c.getClientRects().length && !c.closest("pre,code,user-query"));
-    if (cards.length !== 1 || !permitted(cards[0].innerText, grant)) return false;
+    if (cards.length !== 1 || !permitted(cards[0].innerText, grant, issue)) return false;
     const card = cards[0];
     const buttons = [...card.querySelectorAll(".button-group button")].filter(b => b.getClientRects().length && enabled(b));
     const previous = approved.get(card);
@@ -240,7 +249,10 @@
     if (consent(response) || all('[role="dialog"],[role="alertdialog"]').some(consent) ||
         card(response?.innerText || "")) {
       stable = "";
-      if (approve(response, job)) return {url: opening ? null : link, phase: "reader_approved"};
+      const issue = {};
+      if (approve(response, job, issue)) return {url: opening ? null : link, phase: "reader_approved"};
+      if (issue.invalidRange) return {url: opening ? null : link, phase: "invalid_range",
+        failure: "ProjectReader 读取区间无效，未授权。每段限 1 到 1000 行，起止行请用路径:1805-1850。"};
       const message = "Gemini 正在请求工具授权。请本人到原会话核对并选择允许或拒绝，不要重发。";
       return {url: opening ? null : link, phase: "approval_required", message,
               failure: job.approvalAware ? undefined : message};

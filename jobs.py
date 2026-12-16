@@ -196,7 +196,7 @@ def classified(info):
 def reader_warning(reply):
     if re.search(r"HTTP(?:/\d(?:\.\d)?)?\s*[:：]?\s*502\b|502 Bad Gateway", reply, re.I):
         return READER_OFFLINE
-    if re.search(r"DEADLINE_EXCEEDED|(?:读取|调用|请求).{0,48}超时.{0,32}(?:无|未)返回", reply, re.I):
+    if re.search(r"DEADLINE_EXCEEDED|(?:读取|调用|请求|搜索|检索|MCP 工具).{0,48}超时.{0,32}(?:无|未)返回", reply, re.I):
         return "Gemini 报告工具调用超时，请核对本轮实际读到的文件。"
     if re.search(r"(?:HTTP(?:/\d(?:\.\d)?)?\s*[:：]?\s*530\b|530 Unknown Status|"
                  r"Cloudflare Tunnel.{0,16}源站不可达)", reply, re.I):
@@ -303,7 +303,7 @@ def work(job):
         _, model, effort, _ = args
         followup = (f"@ProjectReader 请只查项目 {project}，上一轮你报告无法读取文件。"
                     "请现在再调用一次 ProjectReader 读取上一题指定的文件，按上一题原有要求回答。"
-                    "开头列出实际读到的文件路径、行号范围和每段第一行原文。读不到的部分在结尾列出。")
+                    "开头列出实际读到的文件路径、行号范围和每段第一行原文。缺关键证据的推断只列为待核实，不定级。读不到的部分在结尾列出。")
         save(path, dict(initial, state="waiting", phase="reader_followup", chat_id=chat_id,
                         url=row["url"], transport=row["transport"], reader_followup_enabled=True,
                         first_job_id=first, reader_followup_count=1))
