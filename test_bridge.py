@@ -203,6 +203,13 @@ class BridgeTests(unittest.TestCase):
         partial = jobs.answer_fields("受远端服务 4 次 503 错误及单轮工具调用次数上限影响")
         self.assertIn("reader_warning", partial)
         self.assertFalse(partial["possible_refusal"])
+        for limit in ("已达", "已达到", "达到", "达到了", "已超出"):
+            row = jobs.classified(dict(state="finished", reader_selected=True,
+                answer=f"本次未能读取到的部分（工具调用次数{limit}上限）"))
+            self.assertTrue(row["review_blocked"])
+            self.assertFalse(row["possible_refusal"])
+            self.assertFalse(jobs.needs_reader_followup(row))
+        self.assertNotIn("reader_warning", jobs.answer_fields("工具调用次数未达到上限"))
         self.assertNotIn("reader_warning", jobs.answer_fields("第503行"))
         self.assertTrue(jobs.declined("上文分析到这里。我只是一个语言模型。"))
         self.assertFalse(jobs.declined("白鹭 43"))
